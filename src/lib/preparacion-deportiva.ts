@@ -17,8 +17,7 @@ export const PREPARATION_COLUMNS = "competencia_id,temporada_id,configuracion_ap
 export const FORMAT_COLUMNS = "competencia_id,etapa,mejor_de,referencia_resolucion,actualizado_por,actualizado_en";
 
 export function preparationLock(c: Competition, p: Preparation | null) {
-  if (c.publicada || c.inscripciones_habilitadas) return "Administración debe retirar la publicación y deshabilitar inscripciones antes de revisar la preparación.";
-  if (p?.configuracion_aprobada) return "Configuración aprobada: se conserva en lectura. La revisión de una aprobación requiere un flujo posterior explícito.";
+  if (p?.configuracion_aprobada) return "Configuración aprobada: usa la reapertura auditada para corregirla antes del inicio, siempre que no existan grupos o encuentros.";
   if (p && p.estado_deportivo !== "pendiente") return "El estado deportivo actual se muestra en lectura; este módulo no cambia estados operativos.";
   return null;
 }
@@ -85,7 +84,8 @@ export function preparationBlockers(c: Competition, date: Pick<CompetitionDate, 
 }
 
 export function preparationError(error: { code?: string }) {
-  if (error.code === "42501") return "PostgreSQL rechazó la operación por permisos. Revisa tu sesión de Juez General.";
+  if (error.code === "42501") return "PostgreSQL rechazó la operación por permisos. Revisa tu sesión de Administrador.";
+  if (error.code === "40001") return "Hay una operación concurrente en esta competencia o sus catálogos. Recarga antes de reintentar.";
   if (error.code === "23514") return "PostgreSQL rechazó la configuración: revisa reglas pendientes, aprobación vigente, publicación y plazos. No se confirmó el cambio.";
   if (error.code === "23505") return "Otra sesión ya creó este registro. Recarga antes de continuar.";
   if (error.code === "23503") return "La competencia o el reglamento ya no están disponibles en esta temporada.";

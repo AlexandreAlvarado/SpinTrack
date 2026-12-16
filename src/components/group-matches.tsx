@@ -4,10 +4,10 @@ import { useRouter } from "next/navigation";
 import { manageMatches, type MatchState } from "@/app/panel/juez-general/partidos/actions";
 export type MatchLot = { id: number; estado: string; mejor_de: number; referencia_formato: string; motivo_descarte?: string | null };
 export type GroupMatch = { id: number; grupo_id: number; jugador_a_id: number; jugador_b_id: number };
-export function GroupMatches({ competitionId, groups, players, matches, lot, history, ready }: {
+export function GroupMatches({ competitionId, groups, players, matches, lot, history, ready, organizationHref }: {
   competitionId: number; groups: { id: number; numero: number; estado: string }[];
   players: { id: number; nombre_completo: string }[]; matches: GroupMatch[]; lot?: MatchLot;
-  history: { id: number; evento: string; ocurrido_en: string; referencia: string }[]; ready: boolean;
+  history: { id: number; evento: string; ocurrido_en: string; referencia: string }[]; ready: boolean; organizationHref?: string;
 }) {
   const [state, action, pending] = useActionState<MatchState, FormData>(manageMatches, {});
   const router = useRouter();
@@ -20,7 +20,7 @@ export function GroupMatches({ competitionId, groups, players, matches, lot, his
     </section>
     {state.error && <p role="alert">{state.error}</p>}{state.success && <p role="status">{state.success}</p>}
     {lot && groups.map(group => <section className="panel-card" key={group.id}><h3 className="mb-3 font-bold">Grupo {group.numero}</h3><ul className="divide-y">{matches.filter(match => match.grupo_id === group.id).map(match => <li key={match.id} className="py-3"><p>{name(match.jugador_a_id)} <span className="text-slate-500">vs.</span> {name(match.jugador_b_id)}</p><p className="text-xs text-slate-500">Partido #{match.id} · {lot.estado === "confirmado" ? "Confirmado" : "Borrador"}</p></li>)}</ul></section>)}
-    {!lot && !ready && <p className="panel-card">Confirma todos los grupos antes de generar partidos.</p>}
+    {!lot && !ready && <p className="panel-card">Confirma todos los grupos antes de generar partidos. {organizationHref && <a className="text-brand underline" href={organizationHref}>Organizar grupos y generar partidos</a>}</p>}
     {((!lot && ready) || lot?.estado === "borrador") && <form action={action} className="panel-card space-y-4">
       <input type="hidden" name="competencia_id" value={competitionId} /><input type="hidden" name="operacion" value={lot ? "confirmar" : "generar"} />
       {lot && <input type="hidden" name="lote_id" value={lot.id} />}

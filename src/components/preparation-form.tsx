@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { savePreparation, saveStageFormat, approvePreparation } from "@/app/panel/juez-general/preparacion/actions";
+import { savePreparation, saveStageFormat, approvePreparation, reopenPreparation } from "@/app/panel/juez-general/preparacion/actions";
 import { STAGES, STAGE_LABELS, preparationLock, type Preparation, type StageFormat, type Stage } from "@/lib/preparacion-deportiva";
 import { localDateTime, repeatedHourChoice, santiagoCandidates, displayLeagueTime, type Competition } from "@/lib/competencias";
 import type { CatalogState } from "@/lib/catalogos";
@@ -21,12 +21,14 @@ export function PreparationForm({ seasonId, dateId, day, competition, record, fo
   const [state, action, pending] = useActionState(savePreparation.bind(null, seasonId, dateId, competition.id, record?.actualizado_en ?? null), {} as CatalogState);
   const [approval, approve, approving] = useActionState(approvePreparation.bind(null, seasonId, dateId, competition.id, record?.actualizado_en ?? null), {} as CatalogState);
   const lock = preparationLock(competition, record);
+  const [correction, reopen, reopening] = useActionState(reopenPreparation.bind(null, competition.id, record?.actualizado_en ?? null), {} as CatalogState);
   const [localStart, setLocalStart] = useState(localDateTime(record?.inicio_programado ?? null));
   const [minimum, setMinimum] = useState(String(record?.minimo_participantes ?? ""));
   const value = (key: string, fallback = "") => state.values?.[key] ?? String(record?.[key as keyof Preparation] ?? fallback);
   return <section id="preparation-form" className="panel-card space-y-5" aria-label={`Preparar competencia ${competition.id}`}>
     <h3 className="text-xl font-bold">Preparar competencia #{competition.id}</h3>
     {lock && <p role="status" className="rounded-xl bg-amber-50 p-3 text-amber-900">{lock}</p>}
+    {editable && record?.configuracion_aprobada && record.estado_deportivo === "preparada" && <details><summary className="cursor-pointer font-semibold">Corregir preparación antes del inicio</summary><form action={reopen} className="mt-3 space-y-3"><Feedback state={correction}/><label className="form-label">Motivo de corrección<textarea className="input" name="motivo" required maxLength={2000}/></label><label className="form-label">Referencia documental auténtica<input className="input" name="referencia" required maxLength={1000}/></label><label className="flex gap-2"><input type="checkbox" name="confirmacion" value="revisada" required/>La preparación volverá a pendiente y deberá aprobarse de nuevo. No se pueden alterar grupos o encuentros existentes.</label><button className="btn-secondary" disabled={reopening || !!correction.success}>Reabrir con auditoría</button></form></details>}
     <p className="text-sm text-slate-600">Guarda primero el borrador y luego cada etapa. La aprobación utiliza únicamente los datos guardados. No se completan reglas pendientes.</p>
     <form action={action}><Feedback state={state}/><fieldset disabled={!editable || !!lock || pending || approving} className="grid gap-4 sm:grid-cols-2">
       <label className="form-label">Inicio deportivo · America/Santiago<input className="input" name="inicio_programado" type="datetime-local" step="0.001" min={`${day}T00:00`} max={`${day}T23:59:59.999`} value={localStart} onChange={event => setLocalStart(event.target.value)}/></label>

@@ -7,7 +7,7 @@ const read = file => fs.readFileSync(new URL(file, root), "utf8");
 
 test("navegación del Juez sigue la secuencia aprobada y no enlaza módulos futuros", () => {
   const source = read("src/components/judge-navigation.tsx");
-  const order = ["Mi panel", "1. Preparar competencia", "2. Gestionar partidos", "3. Clasificación y eliminatorias", "Herramientas avanzadas y consultas", "Preparación deportiva", "Habilitaciones deportivas", "Participantes confirmados", "Organización de grupos", "Programación de partidos", "Resultados por set", "Clasificación de grupos", "Calendario de jornadas", "Inicio público"];
+  const order = ["Mi panel", "2. Gestionar partidos", "3. Clasificación y eliminatorias", "Herramientas avanzadas y consultas", "Habilitaciones deportivas", "Participantes confirmados", "Organización de grupos", "Programación de partidos", "Resultados por set", "Clasificación de grupos", "Calendario de jornadas", "Inicio público"];
   let cursor = -1;
   for (const label of order) {
     const index = source.indexOf(label);
@@ -18,6 +18,7 @@ test("navegación del Juez sigue la secuencia aprobada y no enlaza módulos futu
   assert.match(source, /href=\{href\("\/panel\/juez-general\/partidos"\)\}/);
   assert.match(source, /href=\{href\("\/panel\/juez-general\/resultados"\)\}/);
   assert.ok(source.includes('href={href("/panel/juez-general/clasificacion")}'));
+  assert.doesNotMatch(source, /Preparar competencia|Preparación deportiva|\/panel\/juez-general\/preparacion/);
 });
 
 test("panel del Juez conserva estados por competencia y selector contextual", () => {

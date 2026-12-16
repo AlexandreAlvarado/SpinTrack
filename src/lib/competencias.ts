@@ -141,19 +141,19 @@ export function journeyStarts(competitions: Competition[], controls: SportsContr
 
 export function openingBlockers(c: Pick<Competition, "activo" | "publicada" | "tarifa_clp" | "inscripcion_abre_en" | "inscripcion_cierra_en">, date: Pick<CompetitionDate, "estado" | "fecha">, sports: SportsControl | null) {
   const reasons: string[] = [];
-  if (!sports?.configuracion_aprobada) reasons.push("Falta aprobación deportiva del Juez General.");
-  if (sports?.estado_deportivo !== "preparada") reasons.push("La competencia debe estar preparada por el Juez General.");
+  if (sports && !["pendiente", "preparada"].includes(sports.estado_deportivo)) reasons.push("La competencia ya inició su operación deportiva; no admite nuevas inscripciones.");
   if (date.estado !== "publicada") reasons.push("La fecha debe estar publicada.");
   if (!c.activo || !c.publicada) reasons.push("La competencia debe estar activa y publicada.");
-  if (c.tarifa_clp === null) reasons.push("La base de datos conserva un requisito heredado pendiente de actualización del esquema. No se pueden habilitar nuevas inscripciones hasta resolverlo.");
   if (!c.inscripcion_abre_en || !c.inscripcion_cierra_en) reasons.push("Faltan los plazos de inscripción.");
   const timing = competitionTimingIssues(c, date, sports);
   return [...new Set([...reasons, ...Object.values(timing.errors), ...(timing.sportsIssue ? [timing.sportsIssue] : [])])];
 }
 export function competitionError(error: { code?: string; message?: string }) {
+  if (error.code === "40001") return "Hay una operación concurrente. Recarga el estado de la competencia antes de reintentar.";
   if (error.code === "23505") return "Esta categoría ya está asociada a la fecha. Revisa también las competencias inactivas.";
   if (error.code === "23503") return "La fecha o categoría no existe o pertenece a otra temporada.";
   if (error.code === "42501") return "Tu sesión no está autorizada para modificar competencias.";
-  if (error.code === "23514") return "PostgreSQL rechazó el cambio: revisa condiciones administrativas, aprobación deportiva y plazos. Retira la publicación y deshabilita inscripciones antes de modificar condiciones publicadas.";
+  if (error.code === "55000") return "La competencia ya no admite esta modificación administrativa. Recarga su estado.";
+  if (error.code === "23514") return "PostgreSQL rechazó el cambio: revisa requisitos administrativos y plazos. Retira la publicación y deshabilita inscripciones antes de modificar condiciones publicadas.";
   return "No se pudo confirmar el guardado. Consulta el listado antes de reintentar.";
 }

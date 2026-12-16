@@ -10,6 +10,18 @@ import type { Rule, SeasonCategory } from "@/lib/temporadas-deportivas";
 
 class PreparationIssue extends Error {}
 
+export async function reopenPreparation(id: number, revision: string | null, _previous: CatalogState, form: FormData): Promise<CatalogState> {
+  await requireRole("administrador");
+  const reason = String(form.get("motivo") ?? "").trim(), reference = String(form.get("referencia") ?? "").trim();
+  if (!validId(String(id)) || !revision || !reason || reason.length > 2000 || !reference || reference.length > 1000 || form.get("confirmacion") !== "revisada") return { error: "Indica motivo, referencia y confirmación de la corrección." };
+  const db = await createClient();
+  const result = await db.rpc("reabrir_preparacion_033", { p_competencia_id: id, p_revision: revision, p_motivo: reason, p_referencia: reference });
+  if (result.error) return { error: result.error.message ?? "No se pudo reabrir la preparación." };
+  if (result.data !== true) return { error: "No se confirmó la reapertura. Recarga antes de continuar." };
+  invalidate();
+  return { success: "Preparación reabierta con respaldo histórico. Recarga, corrige y vuelve a aprobar antes del inicio." };
+}
+
 async function context(seasonId: number, dateId: number, id: number) {
   if (![seasonId, dateId, id].every(x => validId(String(x)))) throw new PreparationIssue("Identificadores inválidos.");
   const db = await createClient();
@@ -40,6 +52,7 @@ async function rules(db: Awaited<ReturnType<typeof createClient>>, categoryId: n
 
 function invalidate() {
   revalidatePath(JUDGE_PATH);
+  revalidatePath("/panel/administrador/preparacion");
   revalidatePath("/panel/juez-general");
   revalidatePath(COMPETITIONS_PATH);
 }
@@ -118,6 +131,6 @@ export async function approvePreparation(seasonId: number, dateId: number, id: n
     if (saved.error) return { error: preparationError(saved.error) };
     if (!saved.data?.configuracion_aprobada || saved.data.estado_deportivo !== "preparada" || !saved.data.aprobado_por || !saved.data.aprobado_en) return { error: "No se confirmó la aprobación. Recarga y comprueba el estado antes de reintentar." };
     invalidate();
-    return { success: "PostgreSQL confirmó la aprobación deportiva y su trazabilidad." };
+    return { success: "Preparación administrativa confirmada y registrada." };
   } catch (e) { return failure(e); }
 }

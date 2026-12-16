@@ -12,6 +12,7 @@ export type Habilitation = {
   motivo: string | null; referencia_evidencia: string | null; validado_por: string | null; validado_en: string | null; creado_en: string;
 };
 export type EligibilityCategory = SeasonCategory & { catalogos_activos: boolean };
+export type HabilitationDisplayStatus = "elegible" | "requiere_revision" | "no_elegible" | "ya_habilitado";
 
 // No existe actualizado_en en 003: comparar todos los campos de la resolución.
 export function habilitationRevision(h: Habilitation | null) {
@@ -33,6 +34,15 @@ export function eligibilityIssues(player: PlayerRecord, category: EligibilityCat
     }
   }
   return issues;
+}
+
+export function habilitationDisplayStatus(record: Habilitation | null, issues: string[]): HabilitationDisplayStatus {
+  if (record?.estado === "habilitado") return "ya_habilitado";
+  if (record?.estado === "no_habilitado") return "no_elegible";
+  if (record?.estado === "pendiente") return "requiere_revision";
+  if (issues.some(issue => /jugador inactivo|categoría o nivel inactivos/i.test(issue))) return "no_elegible";
+  if (issues.length > 0) return "requiere_revision";
+  return "elegible";
 }
 
 export function validateHabilitation(form: FormData) {

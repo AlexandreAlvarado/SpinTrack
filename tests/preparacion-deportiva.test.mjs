@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 function load(path, mocks = {}) {
   const filename = fileURLToPath(new URL(path, import.meta.url));
   const loaded = new Module(filename);
-  loaded.require = name => { if(name === "@/lib/legal") return {LEGAL_VERSION:"2026-11-19.1"}; assert.ok(Object.hasOwn(mocks, name), name); return mocks[name]; };
+  loaded.require = name => { if(name === "@/lib/legal") return {LEGAL_VERSION:"2026-11-19.1"}; if(name === "next/navigation" && !Object.hasOwn(mocks, name)) return { redirect: path => { throw new Error(`redirect:${path}`); } }; if(name === "@/components/admin-navigation" && !Object.hasOwn(mocks, name)) return { AdminNavigation: () => React.createElement("nav", null, "Administración") }; assert.ok(Object.hasOwn(mocks, name), name); return mocks[name]; };
   loaded._compile(ts.transpileModule(readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText, filename);
   return loaded.exports;
 }
@@ -33,7 +33,7 @@ function form(extra = {}) {
 const valid = { inicio_programado: "2026-08-08T12:00", minimo_participantes: "4", grupo_minimo: "3", grupo_maximo: "4", formato_competencia: "grupos_eliminacion_simple" };
 
 function harness(options = {}) {
-  const calls = { clients: 0, writes: [], reads: [], invalidated: [] };
+  const calls = { clients: 0, writes: [], reads: [], invalidated: [], rpc: [] };
   const rows = { temporadas: [{ id: 1, nombre: "Temporada de prueba", anio: 2026 }], fechas: [date], competencias: [c], categorias_temporada: [category], reglamentos_temporada: [rule], categorias: [{ id: 1, nombre: "Juvenil", activo: true }], niveles: [{ id: 1, nombre: "Inicial", activo: true }], competencia_control_deportivo: [p], competencia_formatos_sets: formats, ...options.rows };
   const role = options.role ?? "administrador";
   const requireRole = async expected => { assert.equal(expected, "administrador"); if (role !== expected) throw new Error("acceso denegado"); return { rol: role, nombre: "Juez de prueba" }; };
@@ -65,7 +65,7 @@ function harness(options = {}) {
         maybeSingle() { return query.run(true); }, then(ok, fail) { return query.run().then(ok, fail); },
       };
       return query;
-    } };
+    }, async rpc(name, payload) { calls.rpc.push({ name, payload }); return options.rpcResponse ?? { data: true, error: null }; } };
   };
   const actions = load("../src/app/panel/juez-general/preparacion/actions.ts", { "next/cache": { revalidatePath: path => calls.invalidated.push(path) }, "@/lib/auth": { requireRole }, "@/lib/supabase/server": { createClient }, "@/lib/catalogos": catalogs, "@/lib/competencias": competitions, "@/lib/preparacion-deportiva": domain });
   return { calls, actions, createClient, requireRole, role };
@@ -99,7 +99,7 @@ test("sets invÃ¡lidos, archivos y campos administrativos no se incorporan", ()
   assert.ok(result.errors.grupo_minimo);
   for (const k of ["aprobado_por", "tarifa_clp", "estado_deportivo", "reglamento_id"]) assert.equal(Object.hasOwn(result.payload, k), false);
 });
-test("Juez guarda borrador con sesiÃ³n, sin auditorÃ­a ni cambios administrativos", async () => {
+test("Administrador guarda borrador con sesión, sin auditoría ni cambios administrativos", async () => {
   const h = harness(); assert.ok((await save(h)).success);
   assert.equal(h.calls.writes[0].table, "competencia_control_deportivo");
   assert.equal(h.calls.writes[0].payload.reglamento_id, 4);
@@ -143,7 +143,7 @@ test("aprobaciÃ³n solo confirma Ã©xito con respuesta y auditorÃ­a de Postg
   for (const options of [{ writeError: { code: "23514" } }, { absentWrite: true }, { missingAudit: true }]) assert.ok((await approve(harness(options))).error);
 });
 test("aprobadas, publicadas y estados operativos quedan en lectura", async () => {
-  for (const rows of [{ competencia_control_deportivo: [{ ...p, configuracion_aprobada: true, estado_deportivo: "preparada" }] }, { competencias: [{ ...c, publicada: true }] }, ...["en_curso", "suspendida", "finalizada", "cancelada"].map(estado_deportivo => ({ competencia_control_deportivo: [{ ...p, estado_deportivo }] }))]) {
+  for (const rows of [{ competencia_control_deportivo: [{ ...p, configuracion_aprobada: true, estado_deportivo: "preparada" }] }, ...["en_curso", "suspendida", "finalizada", "cancelada"].map(estado_deportivo => ({ competencia_control_deportivo: [{ ...p, estado_deportivo }] }))]) {
     const h = harness({ rows });
     for (const operation of [save, stage, approve]) assert.ok((await operation(h)).error);
     assert.equal(h.calls.writes.length, 0);
@@ -172,14 +172,14 @@ function page(h) {
 test("pÃ¡gina lista mÃºltiples competencias en la misma jornada, con estados independientes", async () => {
   const h = harness({ rows: { competencias: [c, { ...c, id: 6 }], competencia_control_deportivo: [p, { ...p, competencia_id: 6, estado_deportivo: "suspendida" }] } });
   const html = renderToStaticMarkup(await page(h)({ searchParams: Promise.resolve({ temporada: "1", fecha: "2" }) }));
-  assert.match(html, /Competencias individuales \(<!-- -->2<!-- -->\)|Competencias individuales \(2\)/);
-  assert.match(html, /competencia #5/); assert.match(html, /competencia #6/); assert.match(html, /suspendida/); assert.match(html, /no se impone una secuencia/);
+  assert.match(html, /Competencias individuales \(<!-- -->1<!-- -->\)|Competencias individuales \(1\)/);
+  assert.match(html, /competencia #5/); assert.doesNotMatch(html, /competencia #6/); assert.doesNotMatch(html, /suspendida/); assert.match(html, /no se impone una secuencia/);
   assert.equal(h.calls.writes.length, 0);
   assert.ok(h.calls.reads.filter(x => x.table === "competencias").every(x => x.filters.some(([key, v]) => key === "fecha_id" && v === 2)));
 });
 test("acceso a pÃ¡gina permitido al Juez y rechazado al resto antes de consultar", async () => {
   for (const role of ["arbitro", "jugador"]) {
-    const h = harness({ role }); assert.equal(await page(h)({ searchParams: Promise.resolve({}) }), null); assert.equal(h.calls.clients, 0);
+    const h = harness({ role }); await assert.rejects(() => page(h)({ searchParams: Promise.resolve({}) }), /redirect:\/panel/); assert.equal(h.calls.clients, 0);
   }
 });
 test("pÃ¡gina maneja consulta fallida y jornada sin competencias", async () => {
@@ -187,6 +187,14 @@ test("pÃ¡gina maneja consulta fallida y jornada sin competencias", async () =>
   assert.match(renderToStaticMarkup(await page(failed)({ searchParams: Promise.resolve({ temporada: "1", fecha: "2", competencia: "5" }) })), /formularios están bloqueados/);
   const empty = harness({ rows: { competencias: [] } });
   assert.match(renderToStaticMarkup(await page(empty)({ searchParams: Promise.resolve({ temporada: "1", fecha: "2" }) })), /No hay competencias asociadas/);
+});
+
+test("Juez consulta competencias preparadas sin formularios administrativos masivos", async () => {
+  const h = harness({ role: "juez_general" });
+  const html = renderToStaticMarkup(await page(h)({ searchParams: Promise.resolve({ temporada: "1", fecha: "2" }) }));
+  assert.match(html, /Consultar operación deportiva/);
+  assert.doesNotMatch(html, /Competencias individuales \(1\)|Formulario deportivo/);
+  assert.equal(h.calls.writes.length, 0);
 });
 test("formulario muestra cinco etapas sin reglas precargadas ni controles administrativos", () => {
   const ui = load("../src/components/preparation-form.tsx", { "react/jsx-runtime": jsx, react: { useActionState: (_action, state) => [state, undefined, false], useState: initial => [initial, () => {}] }, "next/link": link, "@/app/panel/juez-general/preparacion/actions": harness().actions, "@/lib/preparacion-deportiva": domain, "@/lib/competencias": competitions });
@@ -215,8 +223,20 @@ test("guard real requireRole utiliza el perfil verificado, no el rol de metadata
   }
 });
 test("navegaciÃ³n propia del Juez no concede accesos administrativos", () => {
-  const { JudgeNavigation } = load("../src/components/judge-navigation.tsx", { "react/jsx-runtime": jsx, "next/navigation": { usePathname: () => domain.JUDGE_PATH, useSearchParams: () => new URLSearchParams() }, "next/link": link, "@/lib/preparacion-deportiva": domain, "@/lib/habilitaciones": { HABILITATIONS_PATH: "/panel/juez-general/habilitaciones" } });
-  const html = renderToStaticMarkup(React.createElement(JudgeNavigation, { current: domain.JUDGE_PATH }));
-  assert.match(html, /aria-current="page"/); assert.match(html, /Preparaci/);
+  const { JudgeNavigation } = load("../src/components/judge-navigation.tsx", { "react/jsx-runtime": jsx, "next/navigation": { usePathname: () => "/panel/juez-general", useSearchParams: () => new URLSearchParams() }, "next/link": link, "@/lib/preparacion-deportiva": domain, "@/lib/habilitaciones": { HABILITATIONS_PATH: "/panel/juez-general/habilitaciones" } });
+  const html = renderToStaticMarkup(React.createElement(JudgeNavigation, { current: "/panel/juez-general" }));
+  assert.match(html, /aria-current="page"/); assert.doesNotMatch(html, /Preparar competencia|Preparación deportiva|\/panel\/juez-general\/preparacion/);
   assert.doesNotMatch(html, /administrador|tarifa|cuentas/);
+});
+
+const reopen = (h, extra = {}) => h.actions.reopenPreparation(5, p.actualizado_en, {}, form({ motivo: 'Correccion documentada', referencia: 'Referencia autentica', confirmacion: 'revisada', ...extra }));
+test('reapertura exige Administrador antes de conectar', async () => {
+ for (const role of ['juez_general','arbitro','jugador']) { const h=harness({role}); await assert.rejects(reopen(h), /acceso denegado/); assert.equal(h.calls.clients,0); }
+});
+test('reapertura valida motivo, referencia y confirmacion sin escribir borradores', async () => {
+ for (const extra of [{motivo:''},{referencia:''},{confirmacion:''},{motivo:'x'.repeat(2001)}]) { const h=harness(); assert.ok((await reopen(h,extra)).error); assert.equal(h.calls.clients,0); }
+ const h=harness();assert.ok((await reopen(h)).success);assert.equal(h.calls.writes.length,0);assert.deepEqual(h.calls.rpc[0],{name:'reabrir_preparacion_033',payload:{p_competencia_id:5,p_revision:p.actualizado_en,p_motivo:'Correccion documentada',p_referencia:'Referencia autentica'}});
+});
+test('reapertura no anuncia exito ante concurrencia, consolidacion o respuesta vacia', async () => {
+ for (const rpcResponse of [{data:null,error:{code:'40001',message:'Recarga'}},{data:null,error:{code:'55000',message:'Consolidada'}},{data:false,error:null},{data:null,error:null}]) assert.ok((await reopen(harness({rpcResponse}))).error);
 });

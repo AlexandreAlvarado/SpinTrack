@@ -1,5 +1,50 @@
 ﻿# ESTADO DEL PROYECTO — PWA Liga Regional de Tenis de Mesa Los Ríos
 
+## Organización de grupos → Gestionar partidos — 035 (2026-12-15)
+
+- Defectos comprobados: Server Actions traducían todo 55000 a «grupos ya confirmados», aunque también señala bloqueos deportivos; Organización consideraba confirmado si había algún grupo confirmado, mientras Partidos exigía todos. Los formularios independientes conservaban mensajes anteriores y exigían guardar/confirmar/generar por separado.
+- [Estado común](../src/lib/estado-grupos.ts), un formulario, una confirmación del formato respaldado por la Liga y referencia común. «Confirmar grupos y generar partidos» conserva edición manual hasta confirmar, muestra la distribución persistida al reanudar y dirige a Gestionar partidos. El lote de cruces sigue pendiente de revisión independiente; generar no aprueba resultados.
+- [035 incremental](../supabase/migrations/035_confirmar_grupos_generar_partidos.sql), numeración comprobada, **pendiente de aplicación manual**. Necesaria para evitar cambios de otra sesión entre guardar y confirmar mediante RPC separadas. Reutiliza validación/guardado/confirmación/generación 010/011 y mutex heredado; exige en_curso conforme a 033. Subtransacciones conservan avances y permiten reanudar. No altera migraciones anteriores, grupos confirmados ni lotes confirmados; completa solo cruces ausentes en borradores, con auditoría.
+- **662/662 Node**, incluidas las 654 previas; **70/70 focalizadas**, typecheck y lint focalizado aprobados. PostgreSQL temporal: autorización, en_curso, etapas fallidas, preservación de IDs/auditoría, reanudación, completado de cruces faltantes e idempotencia concurrente; regresión 033/023 aprobada.
+- No se consultó ni modificó remotamente la competencia #14. No se atribuye su estado actual a una causa no observada: la RPC devuelve etapa y estado reales al ejecutarse. Sin SQL remoto, push ni despliegue.
+
+## Estado vigente — ordinarias administrativas 034 (2026-12-15)
+
+- El desarrollador confirma 033 aplicada; no se modificó. Numeración comprobada: 034 libre. La nueva [034](../supabase/migrations/034_habilitaciones_ordinarias_administrador.sql) queda preparada, **sin aplicar**. Aplicar manualmente después de 033 antes de usar la habilitación administrativa; el preflight detiene cambios inesperados del trigger anterior.
+- Administración → Inscripciones tiene una sola acción: «Inscribir seleccionados». La selección incluye elegibles sin habilitación ordinaria; una confirmación y referencia auténtica comunes respaldan representación, elegibilidad, habilitación ordinaria cuando falta e inscripción. Reutiliza 034 y el motor masivo existente, sin selector manual, sin depender de cuenta y sin habilitar por estar activo. Conserva RPC/RLS, restricciones temporales y resultados parciales; una habilitación sin solicitud permite reintentar sin duplicar resoluciones.
+- RPC ordinaria estrecha, elegibilidad revalidada en PostgreSQL, snapshots antes/después y actor auténtico. RLS no concede escritura directa administrativa. Excepciones y resoluciones negativas/finalizadas no se sobrescriben. Gate 033, mutex por competencia, revisión optimista y locks NOWAIT protegen el inicio y las resoluciones concurrentes.
+- Validación del flujo simplificado: **654/654 Node** (650 anteriores + 4 nuevas), **77/77 focalizadas**, typecheck y lint focalizado aprobados. PostgreSQL temporal validó 034, ciclo 033 y regresión deportiva 023 en la revisión anterior; esta simplificación no modifica SQL ni crea migraciones. Sin SQL remoto, push ni despliegue. No informa inscripción si solo se confirmó habilitación.
+
+## Historial: corrección del ciclo de competencias — 033 (2026-12-14)
+
+Esta sección prevalece sobre descripciones históricas inferiores que exigían aprobación del Juez para publicar/inscribir o confundían entregar preparación con iniciar deportivamente.
+
+- Administrador: crea, configura, publica, habilita inscripciones y prepara sin aprobación previa del Juez. Se conservan reglamento, elegibilidad individual, plazos, reglas aprobadas y partidos consolidados. Publicar no impide completar preparación pendiente.
+- Juez General: consulta antecedentes, mantiene habilitaciones individuales/masivas y nómina, configura horario e inicia mediante RPC 033. El inicio real cambia el estado existente a `en_curso` y cierra inscripciones atómicamente, sin sobrescribir actor/fecha de aprobación administrativa.
+- Después del inicio, Administración no tiene gestión activa ni escrituras por URL, Server Action, RLS o RPC. No se permite volver a `preparada`/`pendiente` para recuperar permisos. Grupos admite `en_curso`; se conservan funciones deportivas y accesos legítimos de Árbitro/Jugador.
+- Causas: dependencias heredadas en interfaz, `saveCompetition`, validadores 003/006 y autorización contradictoria de 022. El mensaje de esquema heredado se disparaba solo por tarifa NULL, sin demostrar el estado real de Supabase. Se retiró ese veto, sin inventar tarifas ni borrar evidencias históricas.
+- [033_ciclo_competencias.sql](../supabase/migrations/033_ciclo_competencias.sql) sigue **sin aplicar** y se corrigió directamente: depende del efecto de 006 y preparación 021/022/024, no de 032. No se creó 034 ni se modificaron migraciones anteriores; 030/031 siguen retiradas. No altera datos reales al instalar.
+- Seguridad: política restrictiva, autorización por rol/estado, respaldos protegidos y transiciones irreversibles. PostgreSQL temporal verificó con dos conexiones la carrera inicio/guardado sin cambios incompatibles. El helper de estado es VOLATILE para no reutilizar un snapshot anterior al bloqueo.
+- Validación: **619/619 pruebas Node en 45 archivos**; focalizadas aprobadas. Typecheck y diagnósticos sin errores. ESLint sin errores, cuatro advertencias existentes. PostgreSQL temporal aprobó ciclo 033, preservación exacta de historial/proyecciones públicas/ranking al instalar y regresión deportiva completa 023 con 033 instalada. El build inicial encontró `spawn EPERM` en sandbox; fuera del sandbox terminó correctamente.
+- Cambios locales previos conservados, incluidas habilitaciones masivas. Sin escrituras remotas, push ni despliegue; el caso real ID 13 no se tocó. Verificación visual autenticada y catálogo remoto pendientes.
+- [Informe, archivos, permisos y aplicación manual](CICLO_COMPETENCIAS_033.md). [Instrucciones permanentes](../AGENTS.md).
+
+### Revisión acotada posterior de 033
+
+- Preparación aprobada: reapertura administrativa con revisión vigente, motivo, referencia y snapshot inmutable para clientes. Vuelve a pendiente y exige nueva aprobación; grupos, encuentros o llaves existentes bloquean la corrección para preservar integridad.
+- Inicio: jornada publicada del día actual de Santiago, horario alcanzado, mínimo confirmado y período terminado. RPC cierra inscripciones atómicamente; UPDATE directo no puede omitir condiciones. No hay excepción anticipada.
+- Inscripciones: Administrador acepta/rechaza; Juez consulta y conserva la resolución de elegibilidad individual/masiva. Backend impide aceptar una habilitación revocada. Se reutiliza una vista compartida, sin duplicar formularios.
+- Competencias/control iniciados quedan ocultos al Administrador por RLS SELECT, además de los bloqueos previos de modificación y URL.
+- Bloqueos: gate compartido de catálogos y mutex por competencia; TRY/NOWAIT devuelve 40001 en contención. Se comprobó trabajo simultáneo en competencias distintas y orden inverso fila hija/RPC sin interbloqueo. Se conserva la coordinación con catálogos heredados, sin cambiar habilitaciones masivas.
+- Validación de esta revisión: **625/625 Node** (los 619 casos previos más seis), **113/113 focalizados**, PostgreSQL temporal con dependencias sin 032, reapertura, auditoría, horarios/jornada, aceptación/rechazo, elegibilidad, RLS y concurrencia; regresión deportiva 023 completa aprobada. Typecheck aprobado. No se repitió build en esta revisión acotada; el build indicado arriba corresponde a la ejecución anterior.
+- Sin SQL remoto, push ni despliegue. Aplicación manual y comprobación visual autenticada siguen pendientes.
+
+### Última verificación focalizada antes de aplicar 033
+
+Corregidos tres defectos reproducidos: «Crear» reaparecía al ocultarse una competencia por RLS; las operaciones deportivas podían adelantarse al inicio; inscripciones e historial seguían visibles al Administrador por consulta directa. La disponibilidad se consulta con `categorias_creables_033` sin revelar competencias ocultas. Nómina/borradores preparatorios no sustituyen el inicio: confirmaciones de grupos, encuentros, arbitraje, actas, clasificación, llaves y reservas operativas requieren `en_curso`. Inscripciones e historial reciben RLS SELECT restrictiva para Administración, preservando Juez y titular.
+
+La protección de reservas requiere también 027 instalada; 032 sigue independiente. No se inicia automáticamente ninguna competencia histórica. **57/57 focalizadas, 626/626 Node y PostgreSQL temporal/regresión 023 aprobados. Build final aprobado**, con compilación, TypeScript y generación de páginas. No se crearon migraciones adicionales ni se modificaron anteriores; sin SQL remoto. [Detalle final](CICLO_COMPETENCIAS_033.md#última-verificación-antes-de-aplicar).
+
 ## Objetivo
 
 Desarrollar una aplicación web progresiva (PWA) para gestionar competencias individuales de tenis de mesa, reemplazando procesos manuales basados en Excel.

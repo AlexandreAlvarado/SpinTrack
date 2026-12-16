@@ -1,0 +1,40 @@
+  const groups035='[{"numero":1,"jugador_ids":[4005,4004,4006,4007]}]';
+  const call035=(groups=groups035,ref='Referencia auténtica')=>'select public.confirmar_grupos_generar_partidos_035('+cid033+',$g$'+groups+'$g$::jsonb,\'[]\',\''+ref+'\',true)';
+  const read035=(statement)=>JSON.parse(sql(judge+statement).split(/\r?\n/).at(-1));
+  sql(admin033+deny033(call035()));
+  sql(player033+deny033(call035()));
+  const prepared035=sql('begin;alter table public.competencia_control_deportivo disable trigger user;update public.competencia_control_deportivo set estado_deportivo=\'preparada\' where competencia_id='+cid033+';alter table public.competencia_control_deportivo enable trigger user;'+judge+call035()+';rollback;');
+  assert.equal(JSON.parse(prepared035.split(/\r?\n/).at(-1)).etapa,'inicio');
+  const initial035=sql('select jsonb_agg(to_jsonb(g) order by id) from public.grupos_competencia g where competencia_id='+cid033);
+  const invalid035=read035(call035('[{"numero":1,"jugador_ids":[4004,4005]}]'));
+  assert.equal(invalid035.etapa,'guardar');assert.equal(invalid035.ok,false);
+  assert.equal(sql('select jsonb_agg(to_jsonb(g) order by id) from public.grupos_competencia g where competencia_id='+cid033),initial035);
+  // Simular un fallo al confirmar: solo la etapa fallida se revierte; queda borrador.
+  sql("create function public.fixture_confirm035() returns trigger language plpgsql as $$ begin if new.estado='confirmado' then raise exception 'Fixture' using errcode='23514';end if;return new;end $$;create trigger z_fixture035 before update on public.grupos_competencia for each row execute function public.fixture_confirm035();");
+  const draft035=read035(call035());assert.equal(draft035.etapa,'confirmar');assert.equal(draft035.estado_grupos,'borrador');
+  const ids035=sql('select array_agg(id order by id) from public.grupos_competencia where competencia_id='+cid033);
+  sql('drop trigger z_fixture035 on public.grupos_competencia;drop function public.fixture_confirm035();');
+  // Simular fallo en generación: los grupos sí quedan confirmados e inmutables.
+  sql("create function public.fixture_generate035() returns trigger language plpgsql as $$ begin raise exception 'Fixture' using errcode='23514';end $$;create trigger z_fixture035 before insert on public.lotes_partidos_grupos for each row execute function public.fixture_generate035();");
+  const partial035=read035(call035());assert.equal(partial035.etapa,'generar');assert.equal(partial035.estado_grupos,'confirmado');
+  assert.equal(sql('select array_agg(id order by id) from public.grupos_competencia where competencia_id='+cid033),ids035);
+  sql('drop trigger z_fixture035 on public.lotes_partidos_grupos;drop function public.fixture_generate035();');
+  const before035=sql('select jsonb_agg(to_jsonb(g) order by id) from public.grupos_competencia g where competencia_id='+cid033);
+  const resumed035=read035(call035('[]'));assert.equal(resumed035.ok,true);assert.ok(resumed035.lote_id);
+  assert.deepEqual(resumed035.grupos,JSON.parse(groups035));
+  assert.equal(sql('select count(*) from public.partidos where competencia_id='+cid033),'6');
+  assert.equal(sql('select jsonb_agg(to_jsonb(g) order by id) from public.grupos_competencia g where competencia_id='+cid033),before035);
+  // Fixture local de borrador incompleto: solo se añade el cruce faltante.
+  sql('delete from public.partidos where id=(select max(id) from public.partidos where competencia_id='+cid033+');');
+  const preservedMatches035=sql('select jsonb_agg(to_jsonb(p) order by id) from public.partidos p where competencia_id='+cid033);
+  assert.equal(read035(call035()).ok,true);
+  assert.equal(sql('select count(*) from public.partidos where competencia_id='+cid033),'6');
+  assert.equal(sql('select jsonb_agg(to_jsonb(p) order by id) from public.partidos p where competencia_id='+cid033+' and id in (select (x->>\'id\')::bigint from jsonb_array_elements($rows$'+preservedMatches035+'$rows$::jsonb) x)'),preservedMatches035);
+  sql(judge+'select public.confirmar_partidos_grupos('+cid033+','+resumed035.lote_id+',\'Lote revisado\');');
+  const history035=sql('select count(*) from public.partidos_grupos_historial where competencia_id='+cid033);
+  const retries035=await Promise.allSettled([concurrent(judge+call035()),concurrent(judge+call035())]);
+  assert.ok(retries035.some(r=>r.status==='fulfilled'));
+  assert.equal(sql('select count(*) from public.partidos where competencia_id='+cid033),'6');
+  assert.equal(sql('select count(*) from public.lotes_partidos_grupos where competencia_id='+cid033),'1');
+  assert.equal(sql('select count(*) from public.partidos_grupos_historial where competencia_id='+cid033),history035);
+  console.log('035: guardar-confirmar-generar, RPC/RLS, validación, etapas parciales, reanudación, IDs/auditoría preservados y concurrencia sin duplicados: OK');

@@ -3,6 +3,7 @@ import { DashboardShell } from "@/components/dashboard-shell";
 import { JudgeNavigation } from "@/components/judge-navigation";
 import { JudgeContextSelector } from "@/components/judge-context-selector";
 import { GroupOrganizer } from "@/components/group-organizer";
+import { groupStatus } from "@/lib/estado-grupos";
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { COMPETITION_COLUMNS, type Competition, type CompetitionDate } from "@/lib/competencias";
@@ -80,8 +81,8 @@ export default async function GroupsPage({ searchParams }: { searchParams: Promi
   const category = categories.find(item => item.id === competition?.categoria_temporada_id);
   const label = category ? `${concepts.find(item => item.id === category.categoria_id)?.nombre ?? category.codigo} · ${levels.find(item => item.id === category.nivel_id)?.nombre ?? "Nivel pendiente"}` : "Competencia individual";
   const existingGroups = groupRows.sort((a, b) => a.numero - b.numero).map(group => ({ numero: group.numero, jugador_ids: members.filter(member => member.grupo_id === group.id).sort((a, b) => a.posicion - b.posicion).map(member => member.jugador_id) }));
-  const locked = groupRows.some(group => group.estado === "confirmado");
-  const persistedStatus = locked ? "confirmado" : groupRows.length ? "borrador" : "sin_propuesta";
+  const persistedStatus = groupStatus(groupRows);
+  const locked = persistedStatus === "confirmado" || persistedStatus === "mixto";
   return <DashboardShell role={profile.rol} nombre={profile.nombre}>
     <JudgeNavigation current="/panel/juez-general/grupos" />
     <h2 className="text-2xl font-bold">Organización de grupos</h2>

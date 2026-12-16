@@ -6,7 +6,9 @@ const base = "/panel/administrador";
 const groups = [
   { label: "Gestión de la Liga", items: [
     { label: "Temporadas y jornadas", href: base },
-    { label: "Competencias", href: base + "/competencias" },
+ { label: "Competencias", href: base + "/competencias" },
+ { label: "Preparar competencia", href: base + "/preparacion" },
+    { label: "Inscripciones", href: base + "/inscripciones" },
     { label: "Jugadores", href: base + "/jugadores" },
     { label: "Arbitraje por cuenta", href: base + "/arbitraje" },
   ] },

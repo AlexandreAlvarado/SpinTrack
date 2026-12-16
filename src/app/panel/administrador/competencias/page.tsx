@@ -32,6 +32,7 @@ export default async function CompetitionsPage({ searchParams }: { searchParams:
   const state = ["activo", "inactivo", "borrador", "pendiente", "aprobada"].includes(query.estado) ? query.estado : "todos";
   let seasons: Season[] = [], dates: CompetitionDate[] = [], categories: SeasonCategory[] = [], concepts: Concept[] = [], levels: Concept[] = [], competitions: Competition[] = [], controls: SportsControl[] = [];
   let failed = false;
+  const creatableCategoryIds: number[] = [];
   try {
     const db = await createClient();
     async function read<T>(table: string, columns: string, filters: Record<string, string | number> = {}): Promise<T[]> {
@@ -60,6 +61,12 @@ export default async function CompetitionsPage({ searchParams }: { searchParams:
         read<Competition & { cupo_maximo: number | null }>("competencias", `${COMPETITION_COLUMNS},cupo_maximo`, { temporada_id: season.id, fecha_id: date.id }),
         read<SportsControl>("competencia_control_deportivo", "competencia_id,configuracion_aprobada,estado_deportivo,inicio_programado,minimo_participantes", { temporada_id: season.id }),
         ]);
+        for (let offset = 0; ; offset += 500) {
+          const available = await db.rpc("categorias_creables_033", { p_temporada_id: season.id, p_fecha_id: date.id }).range(offset, offset + 499);
+          if (available.error || !Array.isArray(available.data)) throw new Error("No se pudo comprobar la disponibilidad de categorías");
+          creatableCategoryIds.push(...available.data.map(row => Number(row.categoria_temporada_id)));
+          if (available.data.length < 500) break;
+        }
       }
     }
   } catch { failed = true; }
@@ -71,22 +78,23 @@ export default async function CompetitionsPage({ searchParams }: { searchParams:
     suggestedStart: date ? officialStart(date.fecha, concepts.find(item => item.id === category.categoria_id)?.codigo ?? "", levels.find(item => item.id === category.nivel_id)?.codigo ?? "", category.rama) : "",
   }));
   const sports = (id: number) => controls.find(item => item.competencia_id === id) ?? null;
-  const registered = new Set(competitions.map(item => item.categoria_temporada_id));
+  const registered = new Set([...competitions.map(item => item.categoria_temporada_id), ...options.filter(category => !creatableCategoryIds.includes(category.id)).map(category => category.id)]);
   // Keep every existing record, including inactive categories and unavailable concepts.
   const rows = [
     ...options.flatMap(category => {
       const existing = competitions.filter(item => item.categoria_temporada_id === category.id);
-      return existing.length ? existing.map(record => ({ category, record: record as Competition | null })) : category.activo ? [{ category, record: null as Competition | null }] : [];
+      return existing.length ? existing.map(record => ({ category, record: record as Competition | null })) : category.activo && creatableCategoryIds.includes(category.id) ? [{ category, record: null as Competition | null }] : [];
     }),
     ...competitions.filter(item => !options.some(category => category.id === item.categoria_temporada_id)).map(record => ({ category: { id: record.categoria_temporada_id, activo: false, label: `Categoría #${record.categoria_temporada_id} · No disponible`, suggestedStart: "" }, record: record as Competition | null })),
   ];
-  const missing = options.filter(category => category.activo && !registered.has(category.id));
-  const matches = rows.filter(({ category, record }) => `${category.label} #${record?.id ?? ""}`.toLocaleLowerCase("es").includes(q.toLocaleLowerCase("es")) && (state === "todos" || (!!record && (state === "activo" ? record.activo : state === "inactivo" ? !record.activo : state === "borrador" ? !record.publicada : state === "aprobada" ? !!sports(record.id)?.configuracion_aprobada : !sports(record.id)?.configuracion_aprobada))));
+  const missing = options.filter(category => category.activo && !registered.has(category.id) && creatableCategoryIds.includes(category.id));
+  const manageable = (id: number) => !sports(id) || ["pendiente", "preparada"].includes(sports(id)!.estado_deportivo);
+  const matches = rows.filter(({ record }) => !record || manageable(record.id)).filter(({ category, record }) => `${category.label} #${record?.id ?? ""}`.toLocaleLowerCase("es").includes(q.toLocaleLowerCase("es")) && (state === "todos" || (!!record && (state === "activo" ? record.activo : state === "inactivo" ? !record.activo : state === "borrador" ? !record.publicada : state === "aprobada" ? !!sports(record.id)?.configuracion_aprobada : !sports(record.id)?.configuracion_aprobada))));
   // Preserve old bookmarks, but render a single management view.
   const selectedId = query.gestionar ?? query.editar ?? query.revisar;
-  const managing = validId(selectedId ?? "") ? competitions.find(item => item.id === Number(selectedId)) ?? null : null;
+  const managing = validId(selectedId ?? "") ? competitions.find(item => item.id === Number(selectedId) && manageable(item.id)) ?? null : null;
   const creating = validId(query.categoria ?? "") ? missing.find(item => item.id === Number(query.categoria)) ?? null : null;
-  const alreadyCreated = validId(query.categoria ?? "") ? competitions.find(item => item.categoria_temporada_id === Number(query.categoria)) ?? null : null;
+  const alreadyCreated = validId(query.categoria ?? "") ? competitions.find(item => item.categoria_temporada_id === Number(query.categoria) && manageable(item.id)) ?? null : null;
   const legacyIds = competitions.filter(item => (item as Competition & { cupo_maximo?: number | null }).cupo_maximo != null).map(item => `#${item.id}`);
   const href = (changes: Record<string, string> = {}) => `${COMPETITIONS_PATH}?${new URLSearchParams({ temporada: query.temporada ?? "", fecha: query.fecha ?? "", q, estado: state, ...changes })}`;
   const day = (iso: string) => iso.split("-").reverse().join("-");
@@ -99,7 +107,7 @@ export default async function CompetitionsPage({ searchParams }: { searchParams:
     {failed ? <p role="alert" className="panel-card text-amber-900">No se pudo consultar la información. <Link className="underline" href={href()}>Reintentar</Link></p> : !season ? <p className="text-sm text-slate-600">Selecciona una temporada para consultar sus jornadas.</p> : !date ? <p className="text-sm text-slate-600">{dates.length ? "Selecciona una jornada válida de esta temporada." : "Esta temporada todavía no tiene jornadas registradas."}</p> : <>
       <div className="mb-4 text-sm text-slate-600" aria-label="Resumen de la jornada"><p className="font-semibold text-slate-800">Jornada {date.numero} · {day(date.fecha)} · {date.comuna} · {date.recinto}</p><p>{competitions.length} competencias registradas · {missing.length} categorías por crear. {date.estado === "borrador" ? "Jornada en borrador: inscripciones bloqueadas." : `Jornada ${date.estado}.`}</p></div>
       <details className="mb-4" open={!!q || state !== "todos"}><summary className="cursor-pointer text-sm font-semibold text-brand">Buscar y filtrar</summary>
-        <Form action={COMPETITIONS_PATH} role="search" className="mt-3 flex flex-wrap items-end gap-3"><input type="hidden" name="temporada" value={season.id}/><input type="hidden" name="fecha" value={date.id}/><label className="form-label min-w-0 flex-1">Categoría o identificador<input className="input" name="q" type="search" maxLength={100} defaultValue={q}/></label><label className="form-label">Estado<select className="input" name="estado" defaultValue={state}><option value="todos">Todos</option><option value="activo">Activas</option><option value="inactivo">Inactivas</option><option value="borrador">Borrador</option><option value="pendiente">Sin aprobación deportiva</option><option value="aprobada">Con aprobación deportiva</option></select></label><button className="btn-secondary">Buscar</button><Link className="btn-secondary" href={href({ q: "", estado: "todos" })}>Limpiar</Link></Form>
+        <Form action={COMPETITIONS_PATH} role="search" className="mt-3 flex flex-wrap items-end gap-3"><input type="hidden" name="temporada" value={season.id}/><input type="hidden" name="fecha" value={date.id}/><label className="form-label min-w-0 flex-1">Categoría o identificador<input className="input" name="q" type="search" maxLength={100} defaultValue={q}/></label><label className="form-label">Estado<select className="input" name="estado" defaultValue={state}><option value="todos">Todos</option><option value="activo">Activas</option><option value="inactivo">Inactivas</option><option value="borrador">Borrador</option><option value="pendiente">Preparación pendiente</option><option value="aprobada">Preparación registrada</option></select></label><button className="btn-secondary">Buscar</button><Link className="btn-secondary" href={href({ q: "", estado: "todos" })}>Limpiar</Link></Form>
       </details>
       {!matches.length ? <p className="panel-card">{rows.length ? "No hay competencias para estos filtros." : <>No hay categorías activas ni competencias. <Link className="font-semibold text-brand underline" href={`/panel/administrador/temporadas-deportivas?temporada=${season.id}&tipo=categorias`}>Configurar categorías</Link></>}</p> : <table className="block w-full table-fixed text-left text-sm md:table" aria-label="Competencias de la jornada">
         <caption className="sr-only">Categorías y competencias de la jornada {date.numero}</caption>
@@ -120,7 +128,7 @@ export default async function CompetitionsPage({ searchParams }: { searchParams:
       <p className="my-3 text-xs text-slate-500">Inicio deportivo en America/Santiago, editable por el Juez General. Las sugerencias corresponden solo al 07-11-2026; no se guardan automáticamente.</p>
       {alreadyCreated && <p role="status" className="mt-4 rounded-xl bg-green-50 p-3 text-sm text-green-800">Categoría asociada a la competencia #{alreadyCreated.id}. <Link className="font-semibold underline" href={href({ gestionar: String(alreadyCreated.id) }) + "#competition-form"}>Gestionar</Link></p>}
       {((selectedId && !managing) || (query.categoria && !creating && !alreadyCreated)) && <p role="alert" className="panel-card mt-4">La competencia no está disponible o la categoría está inactiva o no pertenece a esta temporada. <Link className="underline" href={href()}>Volver al listado</Link></p>}
-      {(managing || creating) && <div className="mt-4"><CompetitionForm key={[season.id, date.id, managing?.id ?? "nuevo", creating?.id ?? ""].join("-")} seasonId={season.id} date={date} record={managing} categories={options} registeredCategoryIds={competitions.map(item => item.categoria_temporada_id)} initialCategoryId={creating?.id ?? null} sports={managing ? sports(managing.id) : null} readOnly={!!managing && !options.some(item => item.id === managing.categoria_temporada_id)} cancelHref={href()}/>{managing && sports(managing.id)?.configuracion_aprobada && <details className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><summary className="cursor-pointer font-semibold">Completar respaldo pendiente de final</summary><form action={regularizeFinalReferenceAction} className="mt-3 space-y-3" aria-label="Completar respaldo pendiente de final"><p className="text-sm text-amber-950">Usa esta regularización solo si la referencia 021 falta realmente. No cambia la aprobación ni crea una llave nueva.</p><input type="hidden" name="competencia_id" value={managing.id}/><label className="form-label">Referencia deportiva auténtica<input className="input" name="referencia" required maxLength={1000}/></label><label className="form-label">Motivo de regularización<input className="input" name="motivo" required maxLength={1000}/></label><button className="btn-secondary">Regularizar respaldo</button></form></details>}</div>}
+      {(managing || creating) && <div className="mt-4"><CompetitionForm key={[season.id, date.id, managing?.id ?? "nuevo", creating?.id ?? ""].join("-")} seasonId={season.id} date={date} record={managing} categories={options} registeredCategoryIds={[...registered]} initialCategoryId={creating?.id ?? null} sports={managing ? sports(managing.id) : null} readOnly={!!managing && !options.some(item => item.id === managing.categoria_temporada_id)} cancelHref={href()}/>{managing && sports(managing.id)?.configuracion_aprobada && <details className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><summary className="cursor-pointer font-semibold">Completar respaldo pendiente de final</summary><form action={regularizeFinalReferenceAction} className="mt-3 space-y-3" aria-label="Completar respaldo pendiente de final"><p className="text-sm text-amber-950">Usa esta regularización solo si la referencia 021 falta realmente. No cambia la aprobación ni crea una llave nueva.</p><input type="hidden" name="competencia_id" value={managing.id}/><label className="form-label">Referencia deportiva auténtica<input className="input" name="referencia" required maxLength={1000}/></label><label className="form-label">Motivo de regularización<input className="input" name="motivo" required maxLength={1000}/></label><button className="btn-secondary">Regularizar respaldo</button></form></details>}</div>}
     </>}
   </DashboardShell>;
 }

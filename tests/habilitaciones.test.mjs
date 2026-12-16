@@ -26,13 +26,14 @@ const valid = { estado: "habilitado", tipo_resolucion: "ordinaria", motivo: "Ant
 const form = (extra = {}) => { const f = new FormData(); for (const [k, v] of Object.entries(extra)) f.set(k, v); return f; };
 
 function harness(options = {}) {
-  const calls = { clients: 0, writes: [], reads: [], invalidated: [] };
+  const calls = { clients: 0, writes: [], reads: [], invalidated: [], rpc: [] };
   const rows = { temporadas: [{ id: 1, nombre: "Temporada de prueba", anio: 2026 }], categorias_temporada: [category], reglamentos_temporada: [rule], categorias: [{ id: 1, nombre: "Juvenil", activo: true }], niveles: [{ id: 1, nombre: "Inicial", activo: true }], jugadores: [player], habilitaciones_jugador_categoria: [], clubes: [{ id: 1, nombre: "Club registrado" }], localidades: [{ id: 1, nombre: "Procedencia registrada" }], ...options.rows };
-  const requireRole = async role => { assert.equal(role, "juez_general"); if ((options.role ?? role) !== role) throw new Error("acceso denegado"); return { rol: role, nombre: "Juez" }; };
+  if(options.admin) rows.competencias=[{id:5,temporada_id:1,categoria_temporada_id:3}];
+  const requireRole = async role => { assert.equal(role, options.admin ? "administrador" : "juez_general"); if ((options.role ?? role) !== role) throw new Error("acceso denegado"); return { id:'actor', rol: role, nombre: "Operador" }; };
   const createClient = async () => {
     calls.clients++;
     if (options.offline) throw new Error("detalle privado de conexión");
-    return { from(table) {
+    return { async rpc(name,args){calls.rpc.push({name,args});if(options.rpcError)return {data:null,error:{code:options.rpcError}};rows.habilitaciones_jugador_categoria=[{...record,estado:'habilitado',tipo_resolucion:'ordinaria',motivo:args.p_motivo,referencia_evidencia:args.p_referencia,validado_por:options.wrongActor?'otro':'actor',validado_en:'2026-12-15T12:00:00Z'}];return {data:9,error:null};}, from(table) {
       assert.ok(Object.hasOwn(rows, table), table);
       let mode = "read", payload, range; const filters = [];
       const query = {
@@ -63,6 +64,47 @@ function harness(options = {}) {
   return { calls, actions, createClient, requireRole };
 }
 const save = (h, extra = {}, revision = null) => h.actions.saveHabilitation(1, 3, 7, revision, {}, form({ ...valid, ...extra }));
+
+const adminSave=(h,extra={})=>h.actions.saveBulkAdministrativeHabilitations(1,5,3,{},form({jugador_id:'7',...valid,...extra}));
+test('ordinaria administrativa reutiliza lote, RPC auditada y jugador sin cuenta, sin escritura directa',async()=>{
+  const h=harness({admin:true});assert.ok((await adminSave(h)).results[0].success);assert.equal(h.calls.writes.length,0);
+  assert.deepEqual(h.calls.rpc,[{name:'habilitar_ordinaria_administrador_034',args:{p_competencia_id:5,p_jugador_id:7,p_revision:null,p_motivo:valid.motivo,p_referencia:valid.referencia_evidencia}}]);
+});
+test('administrador no habilita sin confirmación ni concede excepciones',async()=>{
+  for(const extra of [{confirmacion:''},{tipo_resolucion:'excepcion_documentada'}]){const h=harness({admin:true});assert.ok((await adminSave(h,extra)).error);assert.equal(h.calls.clients,0);}
+});
+test('administrador preserva resoluciones negativas/excepcionales y rechaza nacimiento fuera de regla',async()=>{
+  for(const existing of [{...record,estado:'no_habilitado'},{...record,tipo_resolucion:'excepcion_documentada'}]){
+    const h=harness({admin:true,rows:{habilitaciones_jugador_categoria:[existing]}});const revision=domain.habilitationRevision(existing);assert.ok((await adminSave(h,{'7.revision':revision})).results[0].error);assert.equal(h.calls.rpc.length,0);
+  }
+  const h=harness({admin:true,rows:{jugadores:[{...player,fecha_nacimiento:'2020-01-01'}]}});assert.ok((await adminSave(h)).results[0].error);assert.equal(h.calls.rpc.length,0);
+});
+test('RPC ausente, competencia iniciada/concurrente o auditoría ajena nunca anuncian habilitación confirmada',async()=>{
+  for(const options of [{rpcError:'PGRST202'},{rpcError:'55000'},{rpcError:'40001'},{wrongActor:true}]){
+    const h=harness({admin:true,...options});const result=await adminSave(h);assert.ok(result.results[0].error);assert.ok(!result.results[0].success);if(options.rpcError==='PGRST202')assert.match(result.results[0].error,/034/);
+  }
+});
+
+test("habilitación masiva conserva validación por jugador y devuelve resultados parciales", async () => {
+  const h = harness({ rows: { jugadores: [player, { ...player, id: 8, nombre_completo: "Otra persona" }] } });
+  const bulk = new FormData(); bulk.append("jugador_id", "7"); bulk.append("jugador_id", "8"); bulk.set("tipo_resolucion", "ordinaria"); bulk.set("motivo", "Resolución común"); bulk.set("referencia_evidencia", "Acta 12"); bulk.set("confirmacion", "revisada");
+  const result = await h.actions.saveBulkHabilitations(1, 3, {}, bulk);
+  assert.equal(result.results?.length, 2); assert.ok(result.results?.every(row => row.success)); assert.equal(h.calls.writes.length, 2);
+  const partial = harness({ rows: { jugadores: [player, { ...player, id: 8, activo: false }] } });
+  const partialForm = new FormData(); partialForm.append("jugador_id", "7"); partialForm.append("jugador_id", "8"); partialForm.set("tipo_resolucion", "ordinaria"); partialForm.set("motivo", "Resolución común"); partialForm.set("referencia_evidencia", "Acta 12");
+  const partialResult = await partial.actions.saveBulkHabilitations(1, 3, {}, partialForm);
+  assert.ok(partialResult.results?.[0].success); assert.match(partialResult.results?.[1].error ?? "", /inactivo/i); assert.equal(partial.calls.writes.length, 1);
+});
+
+test("estados visibles separan elegible, revisión, bloqueado y habilitado", () => {
+  assert.equal(domain.habilitationDisplayStatus(null, []), "elegible");
+  assert.equal(domain.habilitationDisplayStatus(null, ["Nacimiento desconocido: requiere revisión documentada"]), "requiere_revision");
+  assert.equal(domain.habilitationDisplayStatus(record, []), "requiere_revision");
+  assert.equal(domain.habilitationDisplayStatus(null, ["Falta reglamento validado"]), "requiere_revision");
+  assert.equal(domain.habilitationDisplayStatus(null, ["Jugador inactivo: revisar"]), "no_elegible");
+  assert.equal(domain.habilitationDisplayStatus({ ...record, estado: "no_habilitado" }, []), "no_elegible");
+  assert.equal(domain.habilitationDisplayStatus({ ...record, estado: "habilitado" }, []), "ya_habilitado");
+});
 
 test("no hay habilitación automática por nombre, cuenta o coincidencia de nacimiento", () => {
   assert.deepEqual(domain.eligibilityIssues(player, category, rule), []);
@@ -152,7 +194,7 @@ test("búsqueda conserva homónimos e IDs distintos y filtros distinguen ausenci
 
 const link = { default: ({ children, ...props }) => React.createElement("a", props, children) };
 function page(h) {
-  return load("../src/app/panel/juez-general/habilitaciones/page.tsx", { "react/jsx-runtime": jsx, "next/link": link, "next/form": { default: ({ children, ...props }) => React.createElement("form", props, children) }, "@/components/dashboard-shell": { DashboardShell: ({ children }) => children }, "@/components/judge-navigation": { JudgeNavigation: () => null }, "@/components/habilitation-form": { HabilitationForm: () => React.createElement("section", null, "Formulario de resolución") }, "@/lib/auth": { requireRole: h.requireRole }, "@/lib/supabase/server": { createClient: h.createClient }, "@/lib/catalogos": catalogs, "@/lib/jugadores": playersDomain, "@/lib/habilitaciones": domain }).default;
+  return load("../src/app/panel/juez-general/habilitaciones/page.tsx", { "react/jsx-runtime": jsx, "next/link": link, "next/form": { default: ({ children, ...props }) => React.createElement("form", props, children) }, "@/components/dashboard-shell": { DashboardShell: ({ children }) => children }, "@/components/judge-navigation": { JudgeNavigation: () => null }, "@/components/habilitation-form": { HabilitationForm: () => React.createElement("section", null, "Formulario de resolución") }, "@/components/habilitation-roster": { HabilitationRoster: ({ rows }) => React.createElement("section", null, React.createElement("p", null, `Cantidad ${rows.length}`), rows.map(row => React.createElement("p", { key: row.id }, `Jugador #${row.id} ${row.status}`)), React.createElement("p", null, `Página 1 de ${Math.max(1, Math.ceil(rows.length / 25))}`)) }, "@/lib/auth": { requireRole: h.requireRole }, "@/lib/supabase/server": { createClient: h.createClient }, "@/lib/catalogos": catalogs, "@/lib/jugadores": playersDomain, "@/lib/habilitaciones": domain }).default;
 }
 const renderPage = async (h, extra = {}) => renderToStaticMarkup(await page(h)({ searchParams: Promise.resolve({ temporada: "1", categoria: "3", ...extra }) }));
 test("página muestra nacimiento, cuenta, motivo y revisión sin modificar jugadores", async () => {
@@ -165,7 +207,7 @@ test("página muestra nacimiento, cuenta, motivo y revisión sin modificar jugad
 test("página pagina todos los jugadores sin truncar a 500 ni combinar homónimos", async () => {
   const list = Array.from({ length: 501 }, (_, i) => ({ ...player, id: i + 1 }));
   const h = harness({ rows: { jugadores: list } }); const html = await renderPage(h, { pagina: "21" });
-  assert.match(html, /jugador #501/); assert.match(html, /Página 21 de 21/);
+  assert.match(html, /Jugador #501/); assert.match(html, /Página 1 de 21/);
   assert.equal(h.calls.reads.filter(r => r.table === "jugadores").length, 2);
 });
 test("página maneja filtros vacíos, fallo de consulta y categoría inválida", async () => {

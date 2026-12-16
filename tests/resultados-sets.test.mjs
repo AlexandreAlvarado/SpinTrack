@@ -121,6 +121,7 @@ async function pageHarness(options={}) {
   const rows={perfiles:[],competencia_control_deportivo:[],temporadas:[{id:1}],fechas:[{id:8,temporada_id:1}],competencias:[{id:2,temporada_id:1,fecha_id:8}],categorias_temporada:[],categorias:[],niveles:[],participantes_competencia:[],jugadores:[],grupos_competencia:[{id:4,competencia_id:2,numero:1,estado:'confirmado'}],lotes_partidos_grupos:[{id:5,competencia_id:2,estado:options.draft?'borrador':'confirmado',mejor_de:3}],partidos:[{...match,lote_id:5,competencia_id:2}],resultados_partidos:[],resultados_partidos_eventos:[],partidos_arbitros:[],partidos_arbitros_historial:[],partidos_grupos_historial:[],resultados_partidos_observaciones:[]};
   const db={rpc:()=>assert.fail('Página no escribe'),from(table){const filters=[];const q={select(){return q;},order(){return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},in(k,ids){filters.push(r=>ids.includes(r[k]));return q;},async range(a,b){reads.push(table);return {data:rows[table].filter(r=>filters.every(f=>f(r))).slice(a,b+1),error:options.fail===table?{code:'42P01',message:'Fixture local'}:null};}};return q;}};
   const page=load('../src/app/panel/juez-general/resultados/page.tsx',{
+    '@/lib/estado-grupos':load('../src/lib/estado-grupos.ts'),
     '@/lib/clasificacion':load('../src/lib/clasificacion.ts'),
     '@/components/group-matches':{GroupMatches:()=>jsx.jsx('div',{children:'Revisión del lote'})},
     '@/lib/gestion-partidos':{matchSummary:()=>({})},

@@ -76,6 +76,7 @@ async function page(options={}) {
   const rows={temporadas:[{id:1}],fechas:[{id:8,temporada_id:1}],competencias:[{id:2,temporada_id:1,fecha_id:8}],categorias_temporada:[],categorias:[],niveles:[],participantes_competencia:[],grupos_competencia:options.noGroups?[]:[{id:4,competencia_id:2,numero:1,estado:'confirmado'}],lotes_partidos_grupos:[],partidos:[],partidos_grupos_historial:[], resultados_partidos:[], resultados_partidos_eventos:[], resultados_partidos_observaciones:[], partidos_arbitros:[], perfiles:[]};
   const client={rpc:()=>assert.fail('consultar no invoca RPC'),from(table){const filters=[];const q={select(){return q;},order(){return q;},eq(k,v){filters.push([k,v]);return q;},in(){return q;},async range(a,b){reads.push({table,filters});return {data:rows[table].filter(r=>filters.every(([k,v])=>r[k]===v)).slice(a,b+1),error:options.fail===table?{code:'PGRST205',message:'Fixture'}:null};}};return q;}};
   const loadedPage=load('../src/app/panel/juez-general/resultados/page.tsx',{
+    '@/lib/estado-grupos':load('../src/lib/estado-grupos.ts'),
     'react/jsx-runtime':jsx,'next/link':{default:({href,children})=>jsx.jsx('a',{href,children})},
     '@/components/dashboard-shell':{DashboardShell:({children})=>children},'@/components/judge-navigation':{JudgeNavigation:()=>null},'@/components/judge-context-selector':{JudgeContextSelector:()=>null},
     '@/components/group-matches':{GroupMatches:p=>{props.push(p);return jsx.jsx('div',{children:'Cruces revisables'});}},

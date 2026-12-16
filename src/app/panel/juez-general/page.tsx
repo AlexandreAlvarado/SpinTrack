@@ -1,3 +1,4 @@
+import { SportsStart } from "@/components/sports-start";
 import { matchSummary } from "@/lib/gestion-partidos";
 import type { MatchResult, ResultEvent } from "@/lib/resultados";
 import Link from "next/link";
@@ -133,6 +134,8 @@ export default async function JudgePage({ searchParams }: { searchParams: Promis
     <JudgeContextSelector seasons={seasons} dates={dates} competitions={competitions} categories={categories} concepts={concepts} levels={levels} seasonId={season?.id} dateId={date?.id} competitionId={selected?.id} />
     {season && date && <p className="mb-5 text-sm text-slate-600">{season.nombre} · Jornada {date.numero} · {date.fecha} · {date.estado}</p>}
     {!selected && !failed && <p className="panel-card">Selecciona una competencia para abrir su flujo guiado.</p>}
+    {selected && !failed && selectedControl?.configuracion_aprobada && selectedControl.estado_deportivo === "preparada" && <SportsStart id={selected.id} start={selectedControl.inicio_programado}/>}
+    {selectedControl && selectedControl.estado_deportivo === "en_curso" && <p className="panel-card mb-4">Competencia en desarrollo ? control operativo del Juez General</p>}
     {selected && !failed && <section className="panel-card" aria-label="Flujo de la competencia">
       <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-bold">{categoryLabel(selected)}</h3><p className="text-sm text-slate-600">Competencia #{selected.id} · {participantCount(selected.id)} participantes confirmados</p></div>{!preparationComplete ? <Link className="btn-primary" href={readiness(selected).href}>{readiness(selected).label}</Link> : !matchesComplete ? <Link className="btn-primary" href={`/panel/juez-general/partidos?${context({ competencia: String(selected.id) })}`}>{selectedLot ? "Revisar y confirmar cruces" : "Generar propuesta de partidos"}</Link> : <Link className="btn-primary" href={`${managementPath}?${context({ competencia: String(selected.id) })}`}>{matchState?.action ?? "Gestionar partidos"}</Link>}</div>
       <ol className="mt-5 divide-y border-y">

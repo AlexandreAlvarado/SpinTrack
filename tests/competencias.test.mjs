@@ -96,11 +96,12 @@ test("apertura y cierre opcionales, pero orden estricto cuando ambos existen", (
   for (const end of ["2026-08-01T11:00", "2026-08-01T12:00"]) assert.ok(domain.validateCompetition(form({ inscripcion_abre_en: "2026-08-01T12:00", inscripcion_cierra_en: end }), false).errors.inscripcion_cierra_en);
   assert.deepEqual(domain.validateCompetition(form({ inscripcion_cierra_en: "2026-08-01T12:00" }), false).errors, {});
 });
-test("habilitación exige aprobación, fecha publicada, estado preparada, tarifa y período", () => {
+test("inscripciones administrativas no requieren aprobación, preparación ni tarifa", () => {
   const date = { estado: "publicada", fecha: "2026-08-08" };
-  assert.ok(domain.openingBlockers(draft, { ...date, estado: "borrador" }, null).length >= 5);
+  assert.ok(domain.openingBlockers(draft, { ...date, estado: "borrador" }, null).length >= 3);
   assert.deepEqual(domain.openingBlockers(complete, date, approved), []);
-  for (const sports of [{ ...approved, configuracion_aprobada: false }, { ...approved, estado_deportivo: "en_curso" }]) assert.ok(domain.openingBlockers(complete, date, sports).length);
+  for (const sports of [null, { ...approved, configuracion_aprobada: false, estado_deportivo: "pendiente" }]) assert.deepEqual(domain.openingBlockers({ ...complete, tarifa_clp: null }, date, sports), []);
+  for (const estado_deportivo of ["en_curso", "suspendida", "finalizada", "cancelada"]) assert.ok(domain.openingBlockers(complete, date, { ...approved, estado_deportivo }).length);
   assert.deepEqual(domain.openingBlockers({ ...complete, cupo_maximo: 1 }, date, approved), []);
   assert.ok(domain.openingBlockers({ ...complete, inscripcion_cierra_en: "2026-08-08T17:00:00Z" }, date, approved).some(x => /inicio/.test(x)));
 });
@@ -148,10 +149,10 @@ test("creación de borrador solo escribe competencias y columnas permitidas", as
   assert.equal(h.calls.writes.length, 1);
   assert.deepEqual(h.calls.writes[0], { table: "competencias", mode: "insert", p: { categoria_temporada_id: 3, inscripcion_abre_en: null, inscripcion_cierra_en: null, activo: true, publicada: false, inscripciones_habilitadas: false, temporada_id: 1, fecha_id: 2 } });
 });
-test("rechaza categoría inactiva y no publica ni habilita sin aprobación deportiva", async () => {
+test("rechaza categoría inactiva; publica y habilita sin aprobación deportiva", async () => {
   assert.ok((await harness({ category: { id: 3, activo: false } }).save()).error);
-  for (const id of [null, 5]) for (const extra of [{ publicada: "true" }, { inscripciones_habilitadas: "true" }]) {
-    const h = harness(); assert.ok((await h.save(id, extra)).error); assert.equal(h.calls.writes.length, 0);
+  for (const id of [null, 5]) {
+    const h = harness(); assert.ok((await h.save(id, { publicada: "true", inscripciones_habilitadas: "true", inscripcion_abre_en: "2026-08-01T12:00", inscripcion_cierra_en: "2026-08-06T20:00" })).success); assert.equal(h.calls.writes.length, 1);
   }
 });
 test("edición usa identidad guardada, filtra temporada/fecha y permite desactivar sin borrar", async () => {
@@ -162,10 +163,18 @@ test("edición usa identidad guardada, filtra temporada/fecha y permite desactiv
   assert.ok(h.calls.filters.some(([t, k, v]) => t === "competencias" && k === "fecha_id" && v === 2));
 });
 test("lectura deportiva fallida no se confunde con ausencia de aprobación", async () => {
-  const h = harness({ sportsError: true }); assert.match((await h.save(5)).error, /comprobar la aprobación/); assert.equal(h.calls.writes.length, 0);
+  const h = harness({ sportsError: true }); assert.match((await h.save(5)).error, /comprobar el estado/); assert.equal(h.calls.writes.length, 0);
 });
 test("competencia inexistente no se actualiza ni se anuncia éxito", async () => {
   const h = harness({ record: null }); assert.ok((await h.save(5)).error); assert.equal(h.calls.writes.length, 0);
+});
+
+test("Administración no modifica competencias iniciadas desde Server Actions", async () => {
+  for (const estado_deportivo of ["en_curso", "suspendida", "finalizada", "cancelada"]) {
+    const h = harness({ sports: { ...approved, estado_deportivo } });
+    assert.match((await h.save(5)).error, /ya inició/);
+    assert.equal(h.calls.writes.length, 0);
+  }
 });
 test("condiciones publicadas se retiran primero sin cambiarlas en el mismo guardado", async () => {
   const h = harness({ record: { ...draft, publicada: true, tarifa_clp: 4000 }, sports: approved });
@@ -206,14 +215,14 @@ function renderForm({ record = null, sports = null, state = {}, pending = false,
 }
 test("formulario nuevo muestra pendiente, horario Santiago y opciones protegidas", () => {
   const html = renderForm();
-  assert.match(html, /Sin aprobación deportiva/); assert.match(html, /America\/Santiago/);
-  assert.match(html, /value="true" disabled=""/); assert.doesNotMatch(html, /value="4"/);
+  assert.match(html, /Preparación administrativa pendiente/); assert.match(html, /America\/Santiago/);
+  assert.match(html, /value="true">Publicada/); assert.doesNotMatch(html, /value="4"/);
   assert.doesNotMatch(html, /2026-11-07|name="inicio_programado"|name="configuracion_aprobada"/);
 });
 test("edición no expone identidad editable y bloquea condiciones ya publicadas", () => {
   const html = renderForm({ record: { ...draft, publicada: true }, sports: approved });
   assert.doesNotMatch(html, /name="categoria_temporada_id"|name="fecha_id"|name="temporada_id"/);
-  assert.match(html, /readOnly=""/); assert.match(html, /Aprobación deportiva registrada/);
+  assert.match(html, /readOnly=""/); assert.match(html, /Preparación registrada/);
 });
 test("formulario distingue carga, errores y éxito", () => {
   assert.match(renderForm({ pending: true }), /fieldset disabled=""/);
@@ -244,7 +253,7 @@ async function renderPage(query = {}, { fail = false, denied = false, rows = {} 
       calls.push(table); const filters = []; let start = 0, end = 499;
       const b = { select: () => b, order: () => b, range: (a, z) => { start = a; end = z; return b; }, eq: (k, v) => { filters.push([k, v]); return b; }, then: resolve => resolve({ error: fail ? { code: "42501" } : null, data: (fixtures[table] ?? []).filter(row => filters.every(([k, v]) => row[k] === v)).slice(start, end + 1) }) };
       return b;
-    } }) },
+    }, rpc: (name, args) => { assert.equal(name,"categorias_creables_033"); const ids = fixtures.creables033 ?? fixtures.categorias_temporada.filter(ct => ct.activo && ct.temporada_id === args.p_temporada_id && !fixtures.competencias.some(c => c.fecha_id === args.p_fecha_id && c.categoria_temporada_id === ct.id)).map(ct => ct.id); return { range: async (a,b) => ({data:ids.slice(a,b+1).map(id=>({categoria_temporada_id:id})),error:fail?{code:"42501"}:null}) }; } }) },
   });
   const element = await Page({ searchParams: Promise.resolve(query) });
   return { html: renderToStaticMarkup(element), calls };
@@ -254,6 +263,21 @@ test("página exige Administrador y selecciona temporada antes de consultar fech
   const result = await renderPage();
   assert.deepEqual(result.calls, ["temporadas"]);
   assert.doesNotMatch(result.html, /data-testid="competition-form"/);
+});
+
+test("RLS oculta una competencia iniciada sin volver a ofrecer Crear ni aceptar su URL de categoría", async () => {
+  for (const categoria of [undefined, "3"]) {
+    const result = await renderPage({ temporada: "1", fecha: "2", ...(categoria ? {categoria} : {}) }, { rows: { competencias: [], competencia_control_deportivo: [], creables033: [] } });
+    assert.doesNotMatch(result.html, /data-testid="competition-form"|>Crear</);
+    assert.match(result.html, /0 categorías por crear/);
+  }
+});
+
+test("URL directa no abre formularios ni enlaces de gestión para competencias iniciadas", async () => {
+  for (const selector of ["gestionar", "editar", "revisar"]) {
+    const result = await renderPage({ temporada: "1", fecha: "2", [selector]: "5" }, { rows: { competencias: [draft], competencia_control_deportivo: [{ ...approved, temporada_id: 1, estado_deportivo: "en_curso" }] } });
+    assert.doesNotMatch(result.html, /data-testid="competition-form"|gestionar=5/);
+  }
 });
 test("página filtra fechas por temporada y no ofrece referencias cruzadas", async () => {
   const result = await renderPage({ temporada: "1", fecha: "99" });
@@ -465,8 +489,8 @@ test("guardar omite valores financieros forjados y conserva el valor heredado", 
   const created = harness();assert.ok((await created.save(null, { tarifa_clp: "0" })).success);assert.equal(Object.hasOwn(created.calls.writes[0].p, "tarifa_clp"), false);
 });
 
-test("dependencia heredada nula bloquea habilitación, sin ceros ficticios ni escrituras", async () => {
+test("tarifa heredada nula no bloquea habilitación ni se reescribe", async () => {
   const h = harness({ sports: approved, record: draft });
   const result = await h.save(5, { tarifa_clp: "0", publicada: "true", inscripciones_habilitadas: "true", inscripcion_abre_en: "2026-08-01T12:00", inscripcion_cierra_en: "2026-08-06T20:00" });
-  assert.ok(result.error.includes("actualización del esquema"));assert.equal(h.calls.writes.length, 0);
+  assert.ok(result.success);assert.equal(h.calls.writes.length, 1);assert.equal(Object.hasOwn(h.calls.writes[0].p, "tarifa_clp"), false);
 });

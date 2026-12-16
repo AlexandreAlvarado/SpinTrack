@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import Form from "next/form";
 import { DashboardShell } from "@/components/dashboard-shell";
+import { AdminNavigation } from "@/components/admin-navigation";
 import { JudgeNavigation } from "@/components/judge-navigation";
 import { PreparationForm } from "@/components/preparation-form";
 import { QuickPreparationTable } from "@/components/quick-preparation-table";
@@ -10,15 +12,16 @@ import { createClient } from "@/lib/supabase/server";
 import { validId } from "@/lib/catalogos";
 import { COMPETITION_COLUMNS, type Competition, type CompetitionDate } from "@/lib/competencias";
 import type { Season, SeasonCategory, Rule, Concept } from "@/lib/temporadas-deportivas";
-import { JUDGE_PATH, PREPARATION_COLUMNS, FORMAT_COLUMNS, preparationBlockers, type Preparation, type StageFormat } from "@/lib/preparacion-deportiva";
+import { JUDGE_PATH as PREPARATION_JUDGE_PATH, PREPARATION_COLUMNS, FORMAT_COLUMNS, preparationBlockers, type Preparation, type StageFormat } from "@/lib/preparacion-deportiva";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Preparación deportiva · Juez General" };
+export const metadata = { title: "Preparación deportiva · Administrador" };
 
 export default async function PreparationPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const profile = await requireProfile();
-  if (profile.rol !== "administrador" && profile.rol !== "juez_general") return null;
+  if (!["administrador", "juez_general"].includes(profile.rol)) redirect("/panel");
   const canEdit = profile.rol === "administrador";
+  const JUDGE_PATH = canEdit ? "/panel/administrador/preparacion" : PREPARATION_JUDGE_PATH;
   const raw = await searchParams;
   const query = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, typeof value === "string" && validId(value) ? value : ""]));
   let seasons: Season[] = [], dates: CompetitionDate[] = [], competitions: Competition[] = [], controls: Preparation[] = [], formats: StageFormat[] = [], categories: SeasonCategory[] = [], rules: Rule[] = [], concepts: Concept[] = [], levels: Concept[] = [];
@@ -72,6 +75,7 @@ export default async function PreparationPage({ searchParams }: { searchParams: 
   } catch { failed = true; }
   const season = seasons.find(s => String(s.id) === query.temporada);
   const date = dates.find(d => String(d.id) === query.fecha);
+  if (canEdit) competitions = competitions.filter(c => !controls.some(p => p.competencia_id === c.id && !["pendiente", "preparada"].includes(p.estado_deportivo)));
   const editing = competitions.find(c => String(c.id) === query.competencia);
   const p = controls.find(c => c.competencia_id === editing?.id) ?? null;
   const category = categories.find(c => c.id === editing?.categoria_temporada_id) ?? null;
@@ -82,14 +86,14 @@ export default async function PreparationPage({ searchParams }: { searchParams: 
     return ct ? `${concepts.find(x => x.id === ct.categoria_id)?.nombre ?? ct.codigo} / ${levels.find(x => x.id === ct.nivel_id)?.nombre ?? "Nivel pendiente"} · ${ct.rama ?? "Rama pendiente"}` : `Categoría #${c.categoria_temporada_id}`;
   };
   return <DashboardShell role={profile.rol} nombre={profile.nombre}>
-    <JudgeNavigation current={JUDGE_PATH}/><h2 className="text-2xl font-bold">Preparación deportiva</h2>
+    {canEdit ? <AdminNavigation current={JUDGE_PATH}/> : <JudgeNavigation current={JUDGE_PATH}/>}<h2 className="text-2xl font-bold">Preparación deportiva</h2>
     <p className="mb-5 mt-2 text-sm text-slate-600">Competencias individuales de una misma jornada. Los inicios pueden coincidir o ser distintos; no se impone una secuencia entre categorías. Toda hora se interpreta en America/Santiago.</p>
     <Form action={JUDGE_PATH} className="panel-card mb-5 flex flex-wrap items-end gap-3"><label className="form-label">Temporada<select className="input" name="temporada" defaultValue={query.temporada ?? ""} required><option value="">Selecciona una temporada</option>{seasons.map(s => <option key={s.id} value={s.id}>{s.nombre} ({s.anio})</option>)}</select></label><button className="btn-primary">Consultar temporada</button></Form>
     {failed ? <p role="alert" className="panel-card">No se pudo consultar la preparación deportiva. Los formularios están bloqueados. <Link href={href()} className="underline">Reintentar</Link></p> : !season ? <p className="panel-card">{seasons.length ? "Selecciona una temporada existente." : "No hay temporadas disponibles. Administración debe registrarlas."}</p> : <>
       <Form action={JUDGE_PATH} className="panel-card mb-5 flex flex-wrap items-end gap-3"><input type="hidden" name="temporada" value={season.id}/><label className="form-label">Jornada<select className="input" name="fecha" defaultValue={query.fecha ?? ""} required><option value="">Selecciona una jornada</option>{dates.map(d => <option key={d.id} value={d.id}>Fecha {d.numero} · {d.fecha.split("-").reverse().join("-")} · {d.comuna} ({d.estado})</option>)}</select></label><button className="btn-primary">Consultar jornada</button></Form>
       {!date ? <p className="panel-card">{dates.length ? "Selecciona una jornada válida de esta temporada." : "No hay jornadas registradas en esta temporada."}</p> : <>
         <p className="panel-card mb-5">Jornada {date.numero} · {date.fecha.split("-").reverse().join("-")} · {date.comuna} · {date.recinto} · {date.estado}. Su registro administrativo no acredita confirmación oficial de la Liga.</p>
-        {!competitions.length ? <p className="panel-card">No hay competencias asociadas a esta jornada. Administración debe configurarlas.</p> : <QuickPreparationTable seasonId={season.id} dateId={date.id} day={date.fecha} templates={templates} rows={competitions.map(c => {
+        {!competitions.length ? <p className="panel-card">No hay competencias asociadas a esta jornada. Administración debe configurarlas.</p> : !canEdit ? <div className="grid gap-3">{competitions.map(c => { const record = controls.find(p => p.competencia_id === c.id); return <article className="panel-card" key={c.id}><h3 className="font-bold">{label(c)}</h3><p>{record?.estado_deportivo ?? "Preparación administrativa pendiente"}</p><Link className="underline" href={`/panel/juez-general?temporada=${season.id}&fecha=${date.id}&competencia=${c.id}`}>Consultar operación deportiva</Link></article>; })}</div> : <QuickPreparationTable seasonId={season.id} dateId={date.id} day={date.fecha} templates={templates} rows={competitions.map(c => {
           const record = controls.find(p => p.competencia_id === c.id) ?? null;
           const ct = categories.find(ct => ct.id === c.categoria_temporada_id) ?? null;
           const regulation = rules.find(r => r.id === ct?.reglamento_id) ?? null;

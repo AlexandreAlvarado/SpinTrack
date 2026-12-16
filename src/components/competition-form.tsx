@@ -11,7 +11,7 @@ export function CompetitionForm({ seasonId, date, record, categories, registered
   const [state, action, pending] = useActionState<CompetitionState, FormData>(saveCompetition.bind(null, seasonId, date.id, record?.id ?? null), {});
   const value = (key: keyof Competition, fallback = "") => state.values?.[key] ?? String(record?.[key] ?? fallback);
   const locked = !!(record?.publicada || record?.inscripciones_habilitadas);
-  const blockers = record ? openingBlockers(record, date, sports) : ["Guarda primero la competencia en borrador. La aprobación deportiva está pendiente."];
+  const blockers = record ? openingBlockers(record, date, sports) : ["Guarda la competencia y configura su publicación y plazos antes de habilitar inscripciones."];
   const available = categories.some(c => c.activo && !registeredCategoryIds.includes(c.id));
   const selectedCategory = initialCategoryId && categories.some(c => c.id === initialCategoryId && c.activo && !registeredCategoryIds.includes(c.id)) ? String(initialCategoryId) : "";
   const timing = record ? competitionTimingIssues(record, date, sports) : null;
@@ -25,7 +25,7 @@ export function CompetitionForm({ seasonId, date, record, categories, registered
     {state.error && <p role="alert" className="mb-4 rounded-xl bg-amber-50 p-3 text-amber-900">{state.error}</p>}
     {state.success && <p role="status" className="mb-4 rounded-xl bg-green-50 p-3 text-green-800">{state.success}</p>}
     {state.errors && <ul className="mb-4 list-inside list-disc text-sm text-amber-900" aria-label="Campos que requieren corrección">{Object.entries(state.errors).map(([key, message]) => <li key={key}>{message}</li>)}</ul>}
-    <p className="mb-4 text-sm">{sports?.configuracion_aprobada ? `Aprobación deportiva registrada · ${sports.estado_deportivo}` : "Sin aprobación deportiva del Juez General."} Esta sección no modifica decisiones deportivas.</p>
+    <p className="mb-4 text-sm">{sports?.configuracion_aprobada ? `Preparación registrada · ${sports.estado_deportivo}` : "Preparación administrativa pendiente."} La publicación y las inscripciones no requieren aprobación previa del Juez General.</p>
     <p className="mb-4 text-sm">Inicio deportivo: {displayLeagueTime(sports?.inicio_programado ?? null)}. Lo configura el Juez General de forma independiente para cada competencia; puede coincidir con otras categorías.</p>
     {timing && [...Object.values(timing.errors), ...(timing.sportsIssue ? [timing.sportsIssue] : [])].map(message => <p key={message} className="mb-3 text-sm text-amber-900">Requiere revisión: {message} No se ha modificado el registro.</p>)}
     {!record && !available && <p role="status" className="mb-4 text-sm">Todas las categorías activas ya están asociadas o no hay categorías activas. Edita una competencia existente o configura las categorías de temporada.</p>}
@@ -40,7 +40,7 @@ export function CompetitionForm({ seasonId, date, record, categories, registered
         <p className="mt-3 text-sm text-slate-600">Plazos en America/Santiago: apertura anterior al cierre, sin superar la jornada ni el inicio deportivo. Los valores desconocidos quedan pendientes; no se heredan de otras categorías.</p>
       </details>
       <label className="form-label">Estado administrativo<select className="input" name="activo" defaultValue={value("activo", "true")}><option value="true">Activo</option><option value="false">Inactivo (sin eliminar)</option></select></label>
-      <label className="form-label">Publicación<select className="input" name="publicada" defaultValue={value("publicada", "false")}><option value="false">No publicada / borrador</option><option value="true" disabled={!sports?.configuracion_aprobada}>Publicada (requiere aprobación deportiva)</option></select></label>
+      <label className="form-label">Publicación<select className="input" name="publicada" defaultValue={value("publicada", "false")}><option value="false">No publicada / borrador</option><option value="true">Publicada</option></select></label>
       <label className="form-label">Habilitación administrativa de inscripciones<select className="input" name="inscripciones_habilitadas" defaultValue={value("inscripciones_habilitadas", "false")}><option value="false">Deshabilitadas</option><option value="true" disabled={blockers.length > 0}>Habilitadas</option></select></label>
       {!!blockers.length && <div className="rounded-xl bg-slate-50 p-3 text-sm"><p className="font-semibold">Inscripciones bloqueadas:</p><ul className="list-inside list-disc">{blockers.map(reason => <li key={reason}>{reason}</li>)}</ul></div>}
       <p className="text-sm text-slate-600">Guarda los requisitos y la publicación antes de habilitar. Habilitada no significa abierta fuera del plazo. No hay formulario de inscripciones en este módulo. Para desactivar, elige también «No publicada» e «Inscripciones deshabilitadas».</p>

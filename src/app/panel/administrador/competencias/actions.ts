@@ -45,8 +45,9 @@ export async function saveCompetition(seasonId: number, dateId: number, id: numb
     let sports: SportsControl | null = null;
     if (id !== null) {
       const result = await db.from("competencia_control_deportivo").select("competencia_id,configuracion_aprobada,estado_deportivo,inicio_programado,minimo_participantes").eq("competencia_id", id).maybeSingle();
-      if (result.error) return { error: "No se pudo comprobar la aprobación deportiva. No se guardó ningún cambio.", values };
+      if (result.error) return { error: "No se pudo comprobar el estado deportivo. No se guardó ningún cambio.", values };
       sports = result.data as SportsControl | null;
+      if (sports && !["pendiente", "preparada"].includes(sports.estado_deportivo)) return { error: "La competencia ya inició su operación deportiva; Administración no puede modificarla.", values };
     }
     const timing = competitionTimingIssues(payload as unknown as Competition, date.data, sports);
     // Permitir retirar publicación/desactivar sin reescribir plazos históricos incoherentes.
@@ -60,7 +61,6 @@ export async function saveCompetition(seasonId: number, dateId: number, id: numb
       });
     if (Object.keys(timing.errors).length && !safeWithdrawal) return { error: "Revisa los plazos respecto de la jornada y su inicio programado.", values, errors: timing.errors };
     if ((payload.publicada || payload.inscripciones_habilitadas) && timing.sportsIssue) return { error: timing.sportsIssue, values };
-    if (payload.publicada && !sports?.configuracion_aprobada) return { error: "No se puede publicar: falta aprobación deportiva del Juez General.", values };
     if (payload.inscripciones_habilitadas) {
       const blockers = openingBlockers({ ...payload, tarifa_clp: existing?.tarifa_clp ?? null } as unknown as Competition, date.data, sports);
       if (blockers.length) return { error: blockers.join(" "), values };
@@ -73,7 +73,7 @@ export async function saveCompetition(seasonId: number, dateId: number, id: numb
     if (!result.data) return { error: "No se confirmó el guardado; el registro no existe o tu sesión no permite modificarlo.", values };
   } catch { return { error: "No se pudo confirmar el guardado. Consulta el listado antes de reintentar.", values }; }
   revalidatePath(COMPETITIONS_PATH);
-  return { success: id === null ? "Competencia registrada. La aprobación deportiva corresponde al Juez General." : "Cambios guardados correctamente.", values: id === null ? undefined : values };
+  return { success: id === null ? "Competencia registrada. Puedes completar su preparación administrativa." : "Cambios guardados correctamente.", values: id === null ? undefined : values };
 }
 
 export async function regularizeFinalReference(_previous: CompetitionState, form: FormData): Promise<CompetitionState> {

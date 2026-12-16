@@ -6,6 +6,20 @@ export const REGISTRATION_STATES = { pendiente: "Pendiente", aceptada: "Aceptada
 export type Registration = { id: number; jugador_id: number; competencia_id: number; estado: keyof typeof REGISTRATION_STATES; creado_en: string; actualizado_en: string; antecedentes: unknown };
 export type RegistrationHistory = { id: number; inscripcion_id: number; estado_anterior: string | null; estado_nuevo: string; actor: string; ocurrido_en: string; motivo: string | null; referencia_resolucion: string | null; antecedentes: unknown };
 
+export const ROSTER_STATES = { disponible: "Disponible", requiere_habilitacion: "Requiere habilitación", no_elegible: "No elegible", solicitud_pendiente: "Solicitud pendiente", ya_inscrito: "Ya inscrito" } as const;
+export type RegistrationRosterRow = { id: number; nombre: string; clubId: number | null; club: string; cuenta: boolean; status: keyof typeof ROSTER_STATES; reason: string; ordinaryAllowed?: boolean; habilitationRevision?: string | null };
+export function registrationPlayerState(existing: Registration | undefined, habilitation: { estado: string; validado_por: string | null; validado_en: string | null; motivo: string | null; referencia_evidencia: string | null } | undefined, issues: string[]): Pick<RegistrationRosterRow, "status" | "reason"> {
+  if (existing) return existing.estado === "aceptada" ? { status: "ya_inscrito", reason: "Inscripción aceptada." } : existing.estado === "pendiente" ? { status: "solicitud_pendiente", reason: "Resolver la solicitud existente." } : { status: "no_elegible", reason: `Solicitud ${REGISTRATION_STATES[existing.estado].toLowerCase()} existente: el registro único no permite una nueva solicitud.` };
+  if (habilitation?.estado === "no_habilitado") return { status: "no_elegible", reason: habilitation.motivo || "El Juez General no lo habilitó para esta categoría." };
+  if (issues.length) return { status: "no_elegible", reason: issues.join(" ") };
+  if (habilitation?.estado !== "habilitado" || !habilitation.validado_por || !habilitation.validado_en || !Number.isFinite(Date.parse(habilitation.validado_en)) || !habilitation.motivo?.trim() || !habilitation.referencia_evidencia?.trim()) return { status: "requiere_habilitacion", reason: "Falta habilitación vigente y documentada. Administración puede confirmar una ordinaria elegible; las excepciones y revisiones corresponden al Juez General." };
+  return { status: "disponible", reason: "Habilitación deportiva vigente." };
+}
+export function filterRegistrationRoster(rows: RegistrationRosterRow[], q: string, club: string, status: string) {
+  const normalize = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("es");
+  return rows.filter(row => (!q.trim() || normalize(`${row.nombre} #${row.id}`).includes(normalize(q.trim()))) && (!club || club === "todos" || String(row.clubId ?? "sin_club") === club) && (!status || status === "todos" || row.status === status));
+}
+
 // Presentation only: preserve stored evidence and hide legacy monetary fields,
 // including snapshots nested in historical events.
 export function sportsEvidence(value: unknown): unknown {

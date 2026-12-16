@@ -1,4 +1,5 @@
 import { matchSummary } from "@/lib/gestion-partidos";
+import { groupStatus } from "@/lib/estado-grupos";
 import { GroupMatches } from "@/components/group-matches";
 import { MatchManagement, MatchCounts } from "@/components/match-management";
 import { type ResultObservation } from "@/components/match-results";
@@ -110,14 +111,15 @@ export default async function ResultsPage({ searchParams }: { searchParams: Prom
   const label = category ? `${concepts.find(item => item.id === category.categoria_id)?.nombre ?? category.codigo} · ${levels.find(item => item.id === category.nivel_id)?.nombre ?? "Nivel pendiente"}` : "Competencia individual";
 
   const lot = lots.find(item => item.estado === "confirmado" || item.estado === "borrador");
-  const ready = groupRows.length > 0 && groupRows.every(g => g.estado === "confirmado");
+  const ready = groupStatus(groupRows) === "confirmado";
+  const organizationHref = `/panel/juez-general/grupos?temporada=${season?.id ?? ""}&fecha=${date?.id ?? ""}&competencia=${competition?.id ?? ""}`;
   return <DashboardShell role={profile.rol} nombre={profile.nombre}>
     <JudgeNavigation current="/panel/juez-general/partidos" />
     <h2 className="text-2xl font-bold">2. Gestionar partidos</h2>
     <p className="mb-5 mt-2 text-sm text-slate-600">Asignación de árbitros y revisión de resultados enviados. El Juez General no reingresa los sets.</p>
     {failed && <p role="alert" className="panel-card mb-5">{failureMessage} Recarga antes de continuar.</p>}
     <JudgeContextSelector seasons={seasons} dates={dates} competitions={competitions} categories={categories} concepts={concepts} levels={levels} seasonId={season?.id} dateId={date?.id} competitionId={competition?.id} />
-    {!competition ? <p className="panel-card">Selecciona una competencia individual para revisar sus partidos.</p> : <><section className="panel-card mb-5"><h3 className="font-bold">{label}</h3><p className="text-sm text-slate-600">Jornada {date?.numero} · {date?.fecha}</p></section>{failed ? <p role="alert" className="panel-card">No se muestran partidos porque la lectura desde Supabase falló.</p> : lot?.estado === "confirmado" ? <><MatchManagement matches={matches} groups={groupRows} players={players} bestOf={lot.mejor_de} results={results} events={events} observations={observations} assignments={assignments} referees={referees} people={people} classificationHref={`/panel/juez-general/clasificacion?temporada=${season?.id ?? ""}&fecha=${date?.id ?? ""}&competencia=${competition.id}`} /><details className="panel-card mt-5"><summary className="cursor-pointer font-semibold">Herramientas avanzadas · lote e historial</summary><p className="mt-3 text-sm break-words">Lote #{lot.id} · Respaldo: {lot.referencia_formato}</p>{history.map(h => <p className="mt-2 break-words text-sm" key={h.id}>{h.evento} · {h.ocurrido_en} · {h.referencia}</p>)}</details></> : <><section className="panel-card mb-5"><MatchCounts summary={matchSummary(matches, results, events, observations, assignments)} /></section><GroupMatches competitionId={competition.id} players={players} groups={groupRows} matches={matches} lot={lot} ready={ready} history={history} /></>}</>}
+    {!competition ? <p className="panel-card">Selecciona una competencia individual para revisar sus partidos.</p> : <><section className="panel-card mb-5"><h3 className="font-bold">{label}</h3><p className="text-sm text-slate-600">Jornada {date?.numero} · {date?.fecha}</p></section>{failed ? <p role="alert" className="panel-card">No se muestran partidos porque la lectura desde Supabase falló.</p> : lot?.estado === "confirmado" ? <><MatchManagement matches={matches} groups={groupRows} players={players} bestOf={lot.mejor_de} results={results} events={events} observations={observations} assignments={assignments} referees={referees} people={people} classificationHref={`/panel/juez-general/clasificacion?temporada=${season?.id ?? ""}&fecha=${date?.id ?? ""}&competencia=${competition.id}`} /><details className="panel-card mt-5"><summary className="cursor-pointer font-semibold">Herramientas avanzadas · lote e historial</summary><p className="mt-3 text-sm break-words">Lote #{lot.id} · Respaldo: {lot.referencia_formato}</p>{history.map(h => <p className="mt-2 break-words text-sm" key={h.id}>{h.evento} · {h.ocurrido_en} · {h.referencia}</p>)}</details></> : <><section className="panel-card mb-5"><MatchCounts summary={matchSummary(matches, results, events, observations, assignments)} /></section><GroupMatches competitionId={competition.id} players={players} groups={groupRows} matches={matches} lot={lot} ready={ready} history={history} organizationHref={organizationHref} /></>}</>}
   </DashboardShell>;
 }
 
